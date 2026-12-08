@@ -798,6 +798,8 @@ final class TerminalTabManager: NSObject {
             ? NSColor.black.withAlphaComponent(0.75)
             : NSColor.white.withAlphaComponent(0.85)
         let activeTint = isLight ? NSColor.controlAccentColor : currentTheme.accent
+        pinButton.activeAccentColor = activeTint
+        pinButton.isActive = isPinned
         pinButton.setSymbol(
             symbol,
             accessibilityDescription: isPinned ? "Unpin Panel" : "Pin Panel",
@@ -967,12 +969,18 @@ extension TerminalTabManager: LocalProcessTerminalViewDelegate {
 
 // MARK: - HeaderIconButton
 
-/// Crisp SF Symbol header button with a subtle rounded hover highlight pill.
+/// Crisp SF Symbol header button with instant 1-click response, active pill highlight, and hover feedback.
 @MainActor
 private final class HeaderIconButton: NSView {
     private let imageView = NSImageView()
     private var trackingArea: NSTrackingArea?
     var isLightBackground: Bool = false {
+        didSet { updateBackground() }
+    }
+    var isActive: Bool = false {
+        didSet { updateBackground() }
+    }
+    var activeAccentColor: NSColor = .controlAccentColor {
         didSet { updateBackground() }
     }
     private var isHovered = false {
@@ -1010,6 +1018,15 @@ private final class HeaderIconButton: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let localPoint = convert(point, from: superview)
+        return bounds.contains(localPoint) ? self : nil
+    }
+
     func setSymbol(_ name: String, accessibilityDescription: String, tintColor: NSColor) {
         let config = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)
         let image = NSImage(systemSymbolName: name, accessibilityDescription: accessibilityDescription)?
@@ -1042,21 +1059,19 @@ private final class HeaderIconButton: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        let pressedColor = isLightBackground
-            ? NSColor.black.withAlphaComponent(0.14)
-            : NSColor.white.withAlphaComponent(0.20)
-        layer?.backgroundColor = pressedColor.cgColor
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        updateBackground()
-        let point = convert(event.locationInWindow, from: nil)
-        if bounds.contains(point) {
-            onClick?()
-        }
+        onClick?()
     }
 
     private func updateBackground() {
+        if isActive {
+            layer?.backgroundColor = activeAccentColor.withAlphaComponent(isHovered ? 0.30 : 0.22).cgColor
+            layer?.borderWidth = 0.75
+            layer?.borderColor = activeAccentColor.withAlphaComponent(0.55).cgColor
+            return
+        }
+
+        layer?.borderWidth = 0
+        layer?.borderColor = nil
         let hoverColor = isLightBackground
             ? NSColor.black.withAlphaComponent(0.08)
             : NSColor.white.withAlphaComponent(0.13)

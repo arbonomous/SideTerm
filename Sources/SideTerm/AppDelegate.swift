@@ -310,13 +310,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setupEdgeHoverMonitor() {
         edgeHoverMonitor = EdgeHoverMonitor()
         edgeHoverMonitor.isEnabled = SideTermDefaults.hoverToPeek
+        edgeHoverMonitor.isAutoHideOnMouseLeaveEnabled = SideTermDefaults.autoHideOnMouseLeave
         edgeHoverMonitor.dockEdge = SideTermDefaults.dockEdge
         edgeHoverMonitor.shouldTriggerPeek = { [weak self] in
             guard let self else { return false }
             return !self.sidePanel.isShown
         }
+        edgeHoverMonitor.shouldTriggerMouseLeaveHide = { [weak self] in
+            guard let self else { return false }
+            guard self.sidePanel.isShown,
+                  !SideTermDefaults.isPinned,
+                  !self.sidePanel.isResizing else {
+                return false
+            }
+            let hasAuxiliaryWindow = (self.settingsWindow?.isVisible ?? false)
+                || (self.commandPalettePanel?.isVisible ?? false)
+            return !hasAuxiliaryWindow
+        }
+        edgeHoverMonitor.panelFrameProvider = { [weak self] in
+            self?.sidePanel.frame ?? .zero
+        }
         edgeHoverMonitor.onEdgePeek = { [weak self] screen in
             self?.showPanel(on: screen)
+        }
+        edgeHoverMonitor.onMouseLeaveHide = { [weak self] in
+            self?.hidePanel(restoreFocus: true, duration: 0.10)
         }
         edgeHoverMonitor.start()
     }
@@ -367,6 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             previousApplication = frontmost
         }
 
+        edgeHoverMonitor.recordShowGracePeriod()
         tabManager.ensureInitialTab()
         sidePanel.slideIn(on: screen) { [weak self] in
             guard let self else { return }
@@ -374,11 +393,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func hidePanel(restoreFocus: Bool) {
+    func hidePanel(restoreFocus: Bool, duration: TimeInterval = 0.15) {
         guard sidePanel.isShown else { return }
         edgeHoverMonitor.recordHideCooldown()
 
-        sidePanel.slideOut { [weak self] in
+        sidePanel.slideOut(duration: duration) { [weak self] in
             guard let self, restoreFocus else { return }
             self.restorePreviousApplicationFocus()
         }
@@ -409,6 +428,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let useVibrancy = SideTermDefaults.useVibrancy
         let opacity = SideTermDefaults.panelOpacity
         let hoverToPeek = SideTermDefaults.hoverToPeek
+        let autoHideOnMouseLeave = SideTermDefaults.autoHideOnMouseLeave
 
         updateStatusBarIcon()
 
@@ -440,6 +460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         edgeHoverMonitor.dockEdge = edge
         edgeHoverMonitor.isEnabled = hoverToPeek
+        edgeHoverMonitor.isAutoHideOnMouseLeaveEnabled = autoHideOnMouseLeave
     }
 
     private func updateStatusBarIcon() {

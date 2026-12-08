@@ -204,7 +204,7 @@ final class SidePanel: NSPanel {
         })
     }
 
-    func slideOut(completion: (() -> Void)? = nil) {
+    func slideOut(duration: TimeInterval = 0.15, completion: (() -> Void)? = nil) {
         guard isShown else {
             completion?()
             return
@@ -218,7 +218,7 @@ final class SidePanel: NSPanel {
         let endFrame = SidePanel.offScreenFrame(for: targetScreen, edge: dockEdge, width: preferredWidth)
 
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.15
+            context.duration = duration
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
             context.allowsImplicitAnimation = true
             self.animator().setFrame(endFrame, display: true)

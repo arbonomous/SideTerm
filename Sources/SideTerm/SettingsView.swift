@@ -34,6 +34,7 @@ enum SideTermDefaults {
     static let panelOpacityKey = "sideTerm.panelOpacity"
     static let hoverToPeekKey = "sideTerm.hoverToPeek"
     static let autoHideOnBlurKey = "sideTerm.autoHideOnBlur"
+    static let autoHideOnMouseLeaveKey = "sideTerm.autoHideOnMouseLeave"
     static let themeIDKey = "sideTerm.themeID"
     static let fontFamilyKey = "sideTerm.fontFamily"
     static let fontSizeKey = "sideTerm.fontSize"
@@ -84,6 +85,7 @@ enum SideTermDefaults {
             panelOpacityKey: defaultPanelOpacity,
             hoverToPeekKey: true,
             autoHideOnBlurKey: true,
+            autoHideOnMouseLeaveKey: true,
             themeIDKey: TerminalThemeID.ghosttyDark.rawValue,
             fontFamilyKey: defaultFontFamily,
             fontSizeKey: defaultFontSize,
@@ -150,6 +152,11 @@ enum SideTermDefaults {
     static var autoHideOnBlur: Bool {
         get { UserDefaults.standard.bool(forKey: autoHideOnBlurKey) }
         set { UserDefaults.standard.set(newValue, forKey: autoHideOnBlurKey) }
+    }
+
+    static var autoHideOnMouseLeave: Bool {
+        get { UserDefaults.standard.bool(forKey: autoHideOnMouseLeaveKey) }
+        set { UserDefaults.standard.set(newValue, forKey: autoHideOnMouseLeaveKey) }
     }
 
     static var themeID: TerminalThemeID {
@@ -276,6 +283,7 @@ struct SettingsView: View {
     @AppStorage(SideTermDefaults.panelOpacityKey) private var panelOpacity: Double = SideTermDefaults.defaultPanelOpacity
     @AppStorage(SideTermDefaults.hoverToPeekKey) private var hoverToPeek: Bool = true
     @AppStorage(SideTermDefaults.autoHideOnBlurKey) private var autoHideOnBlur: Bool = true
+    @AppStorage(SideTermDefaults.autoHideOnMouseLeaveKey) private var autoHideOnMouseLeave: Bool = true
     @AppStorage(SideTermDefaults.themeIDKey) private var themeIDRaw: String = TerminalThemeID.ghosttyDark.rawValue
     @AppStorage(SideTermDefaults.fontFamilyKey) private var fontFamily: String = SideTermDefaults.defaultFontFamily
     @AppStorage(SideTermDefaults.fontSizeKey) private var fontSize: Double = SideTermDefaults.defaultFontSize
@@ -552,6 +560,7 @@ struct SettingsView: View {
                 Section("Behavior") {
                     Toggle("Start SideTerm at Login", isOn: launchAtLoginBinding)
                     Toggle("Hover Screen Edge to Peek (250ms)", isOn: $hoverToPeek)
+                    Toggle("Auto-Hide When Mouse Leaves (when unpinned)", isOn: $autoHideOnMouseLeave)
                     Toggle("Auto-Hide on Focus Loss (when unpinned)", isOn: $autoHideOnBlur)
                 }
             }
