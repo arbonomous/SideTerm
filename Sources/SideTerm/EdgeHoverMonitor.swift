@@ -21,7 +21,7 @@ final class EdgeHoverMonitor {
         }
     }
 
-    var dockEdge: DockEdge = .right {
+    var dockEdge: DockEdge = .left {
         didSet {
             if dockEdge != oldValue {
                 cancelDwell()

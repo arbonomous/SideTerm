@@ -35,7 +35,7 @@ final class TerminalTabManager: NSObject {
 
     private var tabs: [TerminalTab] = []
     private(set) var activeTabID: UUID?
-    private var dockEdge: DockEdge = .right
+    private var dockEdge: DockEdge = .left
     private var isPinned: Bool = false
     private var useVibrancy: Bool = true
     private var panelOpacity: Double = SideTermDefaults.defaultPanelOpacity

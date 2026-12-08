@@ -42,7 +42,7 @@ enum SideTermDefaults {
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
-            dockEdgeKey: DockEdge.right.rawValue,
+            dockEdgeKey: DockEdge.left.rawValue,
             panelWidthKey: defaultPanelWidth,
             isPinnedKey: false,
             useVibrancyKey: true,
@@ -56,7 +56,7 @@ enum SideTermDefaults {
         get {
             guard let raw = UserDefaults.standard.string(forKey: dockEdgeKey),
                   let edge = DockEdge(rawValue: raw) else {
-                return .right
+                return .left
             }
             return edge
         }
@@ -112,7 +112,7 @@ enum SideTermDefaults {
 
 /// Native macOS Settings window content backed by `@AppStorage`.
 struct SettingsView: View {
-    @AppStorage(SideTermDefaults.dockEdgeKey) private var dockEdgeRaw: String = DockEdge.right.rawValue
+    @AppStorage(SideTermDefaults.dockEdgeKey) private var dockEdgeRaw: String = DockEdge.left.rawValue
     @AppStorage(SideTermDefaults.panelWidthKey) private var panelWidth: Double = SideTermDefaults.defaultPanelWidth
     @AppStorage(SideTermDefaults.useVibrancyKey) private var useVibrancy: Bool = true
     @AppStorage(SideTermDefaults.panelOpacityKey) private var panelOpacity: Double = SideTermDefaults.defaultPanelOpacity
@@ -121,7 +121,7 @@ struct SettingsView: View {
 
     private var dockEdgeBinding: Binding<DockEdge> {
         Binding(
-            get: { DockEdge(rawValue: dockEdgeRaw) ?? .right },
+            get: { DockEdge(rawValue: dockEdgeRaw) ?? .left },
             set: { dockEdgeRaw = $0.rawValue }
         )
     }
