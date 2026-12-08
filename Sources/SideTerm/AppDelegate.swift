@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var tabManager: TerminalTabManager!
     private var edgeHoverMonitor: EdgeHoverMonitor!
     private var settingsWindow: NSWindow?
+    private var commandPalettePanel: CommandPalettePanel?
 
     private var previousApplication: NSRunningApplication?
     private var defaultsObserver: NSObjectProtocol?
@@ -229,6 +230,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let isPinned = SideTermDefaults.isPinned
         let theme = SideTermDefaults.themeID.theme
         let backgroundColor = SideTermDefaults.effectiveBackgroundColor
+        let gradient = SideTermDefaults.backgroundGradient
+        let glassMaterial = SideTermDefaults.glassMaterial
         let fontFamily = SideTermDefaults.fontFamily
         let fontSize = SideTermDefaults.fontSize
         let cursorStyle = SideTermDefaults.cursorStyle
@@ -240,6 +243,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             width: width,
             theme: theme,
             backgroundColor: backgroundColor,
+            gradient: gradient,
+            glassMaterial: glassMaterial,
             useVibrancy: useVibrancy,
             opacity: opacity
         )
@@ -249,6 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             isPinned: isPinned,
             theme: theme,
             backgroundColor: backgroundColor,
+            gradient: gradient,
             fontFamily: fontFamily,
             fontSize: fontSize,
             cursorStyle: cursorStyle,
@@ -263,6 +269,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         tabManager.onOpenSettings = { [weak self] in
             self?.openSettings()
+        }
+        tabManager.onOpenPalette = { [weak self] in
+            self?.toggleCommandPalette()
         }
         tabManager.onResizeBegan = { [weak self] in
             self?.sidePanel.isResizing = true
@@ -284,7 +293,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         sidePanel.onResignKey = { [weak self] in
             guard let self else { return }
-            let isOwnWindowKey = self.settingsWindow?.isKeyWindow ?? false
+            let isOwnWindowKey = (self.settingsWindow?.isKeyWindow ?? false)
+                || (self.commandPalettePanel?.isKeyWindow ?? false)
             self.edgeHoverMonitor.handlePanelResignKey(
                 isPinned: SideTermDefaults.isPinned,
                 isAutoHideEnabled: SideTermDefaults.autoHideOnBlur,
@@ -391,6 +401,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let isPinned = SideTermDefaults.isPinned
         let theme = SideTermDefaults.themeID.theme
         let backgroundColor = SideTermDefaults.effectiveBackgroundColor
+        let gradient = SideTermDefaults.backgroundGradient
+        let glassMaterial = SideTermDefaults.glassMaterial
         let fontFamily = SideTermDefaults.fontFamily
         let fontSize = SideTermDefaults.fontSize
         let cursorStyle = SideTermDefaults.cursorStyle
@@ -407,6 +419,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sidePanel.applyAppearance(
             theme: theme,
             backgroundColor: backgroundColor,
+            gradient: gradient,
+            glassMaterial: glassMaterial,
             useVibrancy: useVibrancy,
             opacity: opacity
         )
@@ -416,6 +430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tabManager.applyAppearance(
             theme: theme,
             backgroundColor: backgroundColor,
+            gradient: gradient,
             fontFamily: fontFamily,
             fontSize: fontSize,
             cursorStyle: cursorStyle,
@@ -457,19 +472,128 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         syncPreferences()
     }
 
-    // MARK: - Key Equivalents (Cmd+T, Cmd+W, Cmd+1..9, Cmd+/, Cmd+=/- /0, Cmd+,)
+    // MARK: - Command Palette (Cmd+K)
+
+    func toggleCommandPalette() {
+        if let palette = commandPalettePanel, palette.isVisible {
+            dismissCommandPalette()
+            return
+        }
+
+        if !sidePanel.isShown {
+            showPanel(on: nil)
+        }
+
+        let paletteView = CommandPaletteView(
+            onRunSnippet: { [weak self] command in
+                self?.tabManager.runCommandInActivePane(command)
+            },
+            onAction: { [weak self] action in
+                self?.performPaletteAction(action)
+            },
+            onSelectTheme: { [weak self] themeID in
+                SideTermDefaults.themeID = themeID
+                SideTermDefaults.useCustomBackground = false
+                SideTermDefaults.backgroundGradient = .none
+                self?.syncPreferences()
+            },
+            onDismiss: { [weak self] in
+                self?.dismissCommandPalette()
+            }
+        )
+
+        let hosting = NSHostingView(rootView: paletteView)
+        let panel = CommandPalettePanel(contentView: hosting)
+        panel.onDismissed = { [weak self] in
+            guard let self else { return }
+            self.commandPalettePanel = nil
+            if self.sidePanel.isShown {
+                self.sidePanel.makeKeyAndOrderFront(nil)
+                self.tabManager.focusActiveTerminal(in: self.sidePanel)
+            }
+        }
+
+        let parentFrame = sidePanel.frame
+        let paletteSize = NSSize(width: 420, height: 380)
+        let x = parentFrame.midX - (paletteSize.width / 2)
+        let y = parentFrame.maxY - paletteSize.height - 64
+        panel.setFrame(NSRect(x: x, y: max(parentFrame.minY + 20, y), width: paletteSize.width, height: paletteSize.height), display: true)
+
+        commandPalettePanel = panel
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    private func dismissCommandPalette() {
+        commandPalettePanel?.orderOut(nil)
+        commandPalettePanel = nil
+        if sidePanel.isShown {
+            sidePanel.makeKeyAndOrderFront(nil)
+            tabManager.focusActiveTerminal(in: sidePanel)
+        }
+    }
+
+    private func performPaletteAction(_ action: PaletteAction) {
+        switch action {
+        case .newTab:
+            tabManager.newTab()
+        case .splitHorizontal:
+            tabManager.splitActivePane(isVertical: true)
+        case .splitVertical:
+            tabManager.splitActivePane(isVertical: false)
+        case .findInTerminal:
+            tabManager.performFindAction(.showFindPanel)
+        case .togglePin:
+            togglePin()
+        case .dockLeft:
+            SideTermDefaults.dockEdge = .left
+            syncPreferences()
+        case .dockRight:
+            SideTermDefaults.dockEdge = .right
+            syncPreferences()
+        case .openSettings:
+            openSettings()
+        }
+    }
+
+    // MARK: - Key Equivalents
 
     private func handlePanelKeyEquivalent(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+        // Cmd+Option+Arrows to navigate between split panes
+        if modifiers == [.command, .option] {
+            switch event.keyCode {
+            case 123, 126: // Left / Up
+                tabManager.focusNextPane(reverse: true)
+                return true
+            case 124, 125: // Right / Down
+                tabManager.focusNextPane(reverse: false)
+                return true
+            default:
+                break
+            }
+        }
+
         guard let chars = event.charactersIgnoringModifiers?.lowercased() else {
             return false
         }
 
-        // Allow Cmd++ (which includes Shift on US keyboards) as well as plain Cmd+=
-        if (modifiers == .command || modifiers == [.command, .shift]) && (chars == "+" || chars == "=") {
-            SideTermDefaults.fontSize = min(SideTermDefaults.fontSize + 1, SideTermDefaults.maxFontSize)
-            syncPreferences()
-            return true
+        // Cmd+Shift shortcuts
+        if modifiers == [.command, .shift] {
+            switch chars {
+            case "d":
+                tabManager.splitActivePane(isVertical: false)
+                return true
+            case "g":
+                tabManager.performFindAction(.previous)
+                return true
+            case "+", "=":
+                SideTermDefaults.fontSize = min(SideTermDefaults.fontSize + 1, SideTermDefaults.maxFontSize)
+                syncPreferences()
+                return true
+            default:
+                return false
+            }
         }
 
         guard modifiers == .command else {
@@ -481,10 +605,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             tabManager.newTab()
             return true
         case "w":
-            tabManager.closeActiveTab()
+            tabManager.closeActiveTabOrPane()
+            return true
+        case "d":
+            tabManager.splitActivePane(isVertical: true)
+            return true
+        case "]":
+            tabManager.focusNextPane(reverse: false)
+            return true
+        case "[":
+            tabManager.focusNextPane(reverse: true)
+            return true
+        case "k":
+            toggleCommandPalette()
+            return true
+        case "f":
+            tabManager.performFindAction(.showFindPanel)
+            return true
+        case "g":
+            tabManager.performFindAction(.next)
             return true
         case ",":
             openSettings()
+            return true
+        case "+", "=":
+            SideTermDefaults.fontSize = min(SideTermDefaults.fontSize + 1, SideTermDefaults.maxFontSize)
+            syncPreferences()
             return true
         case "-":
             SideTermDefaults.fontSize = max(SideTermDefaults.fontSize - 1, SideTermDefaults.minFontSize)
@@ -532,6 +678,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         SideTermDefaults.themeID = themeID
+        SideTermDefaults.useCustomBackground = false
+        SideTermDefaults.backgroundGradient = .none
         syncPreferences()
     }
 
@@ -561,7 +709,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func handleCloseTab() {
-        tabManager.closeActiveTab()
+        tabManager.closeActiveTabOrPane()
     }
 
     @objc private func openSettings() {

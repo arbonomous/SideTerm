@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import KeyboardShortcuts
 
@@ -39,6 +40,8 @@ enum SideTermDefaults {
     static let cursorStyleKey = "sideTerm.cursorStyle"
     static let useCustomBackgroundKey = "sideTerm.useCustomBackground"
     static let customBackgroundHexKey = "sideTerm.customBackgroundHex"
+    static let backgroundGradientKey = "sideTerm.backgroundGradient"
+    static let glassMaterialKey = "sideTerm.glassMaterial"
 
     static let minPanelWidth: CGFloat = 300
     static let maxPanelWidth: CGFloat = 900
@@ -86,7 +89,9 @@ enum SideTermDefaults {
             fontSizeKey: defaultFontSize,
             cursorStyleKey: TerminalCursorStyle.blinkBlock.rawValue,
             useCustomBackgroundKey: false,
-            customBackgroundHexKey: defaultCustomBackgroundHex
+            customBackgroundHexKey: defaultCustomBackgroundHex,
+            backgroundGradientKey: BackgroundGradientID.none.rawValue,
+            glassMaterialKey: GlassMaterialStyle.hudWindow.rawValue
         ])
     }
 
@@ -226,6 +231,32 @@ enum SideTermDefaults {
         return TerminalTheme.nsColor(hex: value)
     }
 
+    static var backgroundGradient: BackgroundGradientID {
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: backgroundGradientKey),
+                  let id = BackgroundGradientID(rawValue: raw) else {
+                return .none
+            }
+            return id
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: backgroundGradientKey)
+        }
+    }
+
+    static var glassMaterial: GlassMaterialStyle {
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: glassMaterialKey),
+                  let style = GlassMaterialStyle(rawValue: raw) else {
+                return .hudWindow
+            }
+            return style
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: glassMaterialKey)
+        }
+    }
+
     static func hexFromColor(_ color: NSColor) -> String {
         guard let srgb = color.usingColorSpace(.sRGB) else {
             return defaultCustomBackgroundHex
@@ -251,6 +282,9 @@ struct SettingsView: View {
     @AppStorage(SideTermDefaults.cursorStyleKey) private var cursorStyleRaw: String = TerminalCursorStyle.blinkBlock.rawValue
     @AppStorage(SideTermDefaults.useCustomBackgroundKey) private var useCustomBackground: Bool = false
     @AppStorage(SideTermDefaults.customBackgroundHexKey) private var customBackgroundHex: String = SideTermDefaults.defaultCustomBackgroundHex
+    @AppStorage(SideTermDefaults.backgroundGradientKey) private var backgroundGradientRaw: String = BackgroundGradientID.none.rawValue
+    @AppStorage(SideTermDefaults.glassMaterialKey) private var glassMaterialRaw: String = GlassMaterialStyle.hudWindow.rawValue
+    @State private var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
 
     private let fontFamilies = SideTermDefaults.availableFontFamilies
     private let quickBackgroundSwatches: [(name: String, hex: String)] = [
@@ -276,6 +310,17 @@ struct SettingsView: View {
         TerminalThemeID(rawValue: themeIDRaw) ?? .ghosttyDark
     }
 
+    private var selectedGradient: BackgroundGradientID {
+        BackgroundGradientID(rawValue: backgroundGradientRaw) ?? .none
+    }
+
+    private var glassMaterialBinding: Binding<GlassMaterialStyle> {
+        Binding(
+            get: { GlassMaterialStyle(rawValue: glassMaterialRaw) ?? .hudWindow },
+            set: { glassMaterialRaw = $0.rawValue }
+        )
+    }
+
     private var cursorStyleBinding: Binding<TerminalCursorStyle> {
         Binding(
             get: { TerminalCursorStyle(rawValue: cursorStyleRaw) ?? .blinkBlock },
@@ -289,6 +334,25 @@ struct SettingsView: View {
             set: { newColor in
                 customBackgroundHex = SideTermDefaults.hexFromColor(NSColor(newColor))
                 useCustomBackground = true
+                backgroundGradientRaw = BackgroundGradientID.none.rawValue
+            }
+        )
+    }
+
+    private var launchAtLoginBinding: Binding<Bool> {
+        Binding(
+            get: { launchAtLogin },
+            set: { enabled in
+                do {
+                    if enabled {
+                        try SMAppService.mainApp.register()
+                    } else {
+                        try SMAppService.mainApp.unregister()
+                    }
+                    launchAtLogin = (SMAppService.mainApp.status == .enabled)
+                } catch {
+                    launchAtLogin = (SMAppService.mainApp.status == .enabled)
+                }
             }
         )
     }
@@ -339,6 +403,7 @@ struct SettingsView: View {
                                 Button {
                                     customBackgroundHex = swatch.hex
                                     useCustomBackground = true
+                                    backgroundGradientRaw = BackgroundGradientID.none.rawValue
                                 } label: {
                                     Circle()
                                         .fill(Color(nsColor: SideTermDefaults.colorFromHex(swatch.hex)))
@@ -346,10 +411,10 @@ struct SettingsView: View {
                                         .overlay(
                                             Circle()
                                                 .stroke(
-                                                    useCustomBackground && customBackgroundHex.uppercased() == swatch.hex.uppercased()
+                                                    useCustomBackground && selectedGradient == .none && customBackgroundHex.uppercased() == swatch.hex.uppercased()
                                                         ? Color.accentColor
                                                         : Color.white.opacity(0.35),
-                                                    lineWidth: useCustomBackground && customBackgroundHex.uppercased() == swatch.hex.uppercased() ? 2 : 1
+                                                    lineWidth: useCustomBackground && selectedGradient == .none && customBackgroundHex.uppercased() == swatch.hex.uppercased() ? 2 : 1
                                                 )
                                         )
                                 }
@@ -358,6 +423,52 @@ struct SettingsView: View {
                             }
                         }
                     }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Background Gradient")
+                            .font(.system(size: 12.5))
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(BackgroundGradientID.allCases) { gradient in
+                                    Button {
+                                        backgroundGradientRaw = gradient.rawValue
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            if gradient == .none {
+                                                Circle()
+                                                    .fill(Color.secondary.opacity(0.35))
+                                                    .frame(width: 14, height: 14)
+                                            } else {
+                                                Circle()
+                                                    .fill(
+                                                        LinearGradient(
+                                                            colors: gradient.colors.map { Color(nsColor: $0) },
+                                                            startPoint: .topLeading,
+                                                            endPoint: .bottomTrailing
+                                                        )
+                                                    )
+                                                    .frame(width: 14, height: 14)
+                                            }
+                                            Text(gradient.displayName)
+                                                .font(.system(size: 11.5, weight: selectedGradient == gradient ? .semibold : .regular))
+                                        }
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(
+                                            Capsule()
+                                                .fill(selectedGradient == gradient ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06))
+                                        )
+                                        .overlay(
+                                            Capsule()
+                                                .stroke(selectedGradient == gradient ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: 1)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
                 }
 
                 Section("Typography & Cursor") {
@@ -414,6 +525,14 @@ struct SettingsView: View {
 
                     Toggle("Frosted Glass Vibrancy", isOn: $useVibrancy)
 
+                    if useVibrancy {
+                        Picker("Blur Style", selection: glassMaterialBinding) {
+                            ForEach(GlassMaterialStyle.allCases) { material in
+                                Text(material.displayName).tag(material)
+                            }
+                        }
+                    }
+
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(useVibrancy ? "Glass Tint Density" : "Background Opacity")
@@ -431,13 +550,14 @@ struct SettingsView: View {
                 }
 
                 Section("Behavior") {
+                    Toggle("Start SideTerm at Login", isOn: launchAtLoginBinding)
                     Toggle("Hover Screen Edge to Peek (250ms)", isOn: $hoverToPeek)
                     Toggle("Auto-Hide on Focus Loss (when unpinned)", isOn: $autoHideOnBlur)
                 }
             }
             .formStyle(.grouped)
         }
-        .frame(width: 520, height: 680)
+        .frame(width: 520, height: 700)
     }
 }
 

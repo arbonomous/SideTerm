@@ -10,7 +10,7 @@ final class SidePanel: NSPanel {
     static let panelCornerRadius: CGFloat = 12.0
 
     private let visualEffectView = NSVisualEffectView()
-    private let tintOverlayView = NSView()
+    private let tintOverlayView = GradientTintView()
 
     private(set) var dockEdge: DockEdge
     private(set) var preferredWidth: CGFloat
@@ -27,6 +27,8 @@ final class SidePanel: NSPanel {
         width: CGFloat,
         theme: TerminalTheme,
         backgroundColor: NSColor,
+        gradient: BackgroundGradientID,
+        glassMaterial: GlassMaterialStyle,
         useVibrancy: Bool,
         opacity: Double
     ) {
@@ -50,7 +52,14 @@ final class SidePanel: NSPanel {
         self.dockedScreen = initialScreen
         configureWindowProperties()
         configureVisualBackdrop()
-        applyAppearance(theme: theme, backgroundColor: backgroundColor, useVibrancy: useVibrancy, opacity: opacity)
+        applyAppearance(
+            theme: theme,
+            backgroundColor: backgroundColor,
+            gradient: gradient,
+            glassMaterial: glassMaterial,
+            useVibrancy: useVibrancy,
+            opacity: opacity
+        )
     }
 
     override var canBecomeKey: Bool { true }
@@ -81,22 +90,34 @@ final class SidePanel: NSPanel {
         ])
     }
 
-    func applyAppearance(theme: TerminalTheme, backgroundColor: NSColor, useVibrancy: Bool, opacity: Double) {
+    func applyAppearance(
+        theme: TerminalTheme,
+        backgroundColor: NSColor,
+        gradient: BackgroundGradientID,
+        glassMaterial: GlassMaterialStyle,
+        useVibrancy: Bool,
+        opacity: Double
+    ) {
         let clampedOpacity = min(max(opacity, SideTermDefaults.minOpacity), SideTermDefaults.maxOpacity)
-        let isLightBg = backgroundColor.isLightColor
+        let isLightBg = (gradient != .none) ? gradient.isLight : backgroundColor.isLightColor
 
         appearance = NSAppearance(named: isLightBg ? .aqua : .darkAqua)
 
+        let effectiveAlpha: CGFloat
         if useVibrancy {
-            visualEffectView.material = .hudWindow
+            visualEffectView.material = glassMaterial.nsMaterial
             visualEffectView.blendingMode = .behindWindow
             visualEffectView.state = .active
-            // Tinted frosted glass overlay using the selected theme or custom background color.
-            let tintAlpha = CGFloat(min(max((clampedOpacity - 0.08) * 0.82, 0.25), 0.88))
-            tintOverlayView.layer?.backgroundColor = backgroundColor.withAlphaComponent(tintAlpha).cgColor
+            effectiveAlpha = CGFloat(min(max((clampedOpacity - 0.08) * 0.82, 0.25), 0.88))
         } else {
             visualEffectView.state = .inactive
-            tintOverlayView.layer?.backgroundColor = backgroundColor.withAlphaComponent(CGFloat(clampedOpacity)).cgColor
+            effectiveAlpha = CGFloat(clampedOpacity)
+        }
+
+        if gradient != .none {
+            tintOverlayView.setGradient(colors: gradient.colors, alpha: effectiveAlpha)
+        } else {
+            tintOverlayView.setSolid(color: backgroundColor, alpha: effectiveAlpha)
         }
 
         if isLightBg {
@@ -320,5 +341,45 @@ final class SidePanel: NSPanel {
         } else {
             NSApp.activate(ignoringOtherApps: true)
         }
+    }
+}
+
+/// Hardware-accelerated solid/gradient tint overlay layered over `NSVisualEffectView`.
+@MainActor
+private final class GradientTintView: NSView {
+    private let gradientLayer = CAGradientLayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        gradientLayer.startPoint = CGPoint(x: 0.0, y: 1.0)
+        gradientLayer.endPoint = CGPoint(x: 1.0, y: 0.0)
+        gradientLayer.isHidden = true
+        layer?.addSublayer(gradientLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradientLayer.frame = bounds
+        CATransaction.commit()
+    }
+
+    func setSolid(color: NSColor, alpha: CGFloat) {
+        gradientLayer.isHidden = true
+        layer?.backgroundColor = color.withAlphaComponent(alpha).cgColor
+    }
+
+    func setGradient(colors: [NSColor], alpha: CGFloat) {
+        layer?.backgroundColor = NSColor.clear.cgColor
+        gradientLayer.isHidden = false
+        gradientLayer.colors = colors.map { $0.withAlphaComponent(alpha).cgColor }
+        gradientLayer.frame = bounds
     }
 }

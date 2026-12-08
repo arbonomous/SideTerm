@@ -158,6 +158,84 @@ extension NSColor {
     }
 }
 
+/// Multi-stop frosted glass background gradients.
+enum BackgroundGradientID: String, CaseIterable, Identifiable {
+    case none
+    case aurora
+    case sunset
+    case neonCyber
+    case oceanGlow
+    case cottonCandy
+    case peachFrost
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .none: return "None (Solid)"
+        case .aurora: return "Aurora"
+        case .sunset: return "Sunset Dusk"
+        case .neonCyber: return "Neon Cyber"
+        case .oceanGlow: return "Ocean Glow"
+        case .cottonCandy: return "Cotton Candy"
+        case .peachFrost: return "Peach Frost"
+        }
+    }
+
+    var isLight: Bool {
+        switch self {
+        case .cottonCandy, .peachFrost:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var stopHexes: [UInt32] {
+        switch self {
+        case .none: return []
+        case .aurora: return [0x0A2533, 0x0D3B38, 0x261845]
+        case .sunset: return [0x2C132E, 0x5C1D2E, 0x4A2518]
+        case .neonCyber: return [0x151038, 0x3A1148, 0x0B2B44]
+        case .oceanGlow: return [0x061529, 0x0B2E59, 0x0A3D4D]
+        case .cottonCandy: return [0xD6ECFF, 0xF7D9F2, 0xE6DDFF]
+        case .peachFrost: return [0xFFF3E2, 0xFFE0D6, 0xFAD4E4]
+        }
+    }
+
+    var colors: [NSColor] {
+        stopHexes.map { TerminalTheme.nsColor(hex: $0) }
+    }
+}
+
+/// Selectable macOS `NSVisualEffectView.Material` presets.
+enum GlassMaterialStyle: String, CaseIterable, Identifiable {
+    case hudWindow
+    case underWindow
+    case sidebar
+    case popover
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .hudWindow: return "HUD Glass"
+        case .underWindow: return "Soft Frost"
+        case .sidebar: return "Sidebar Blur"
+        case .popover: return "Clear Popover"
+        }
+    }
+
+    var nsMaterial: NSVisualEffectView.Material {
+        switch self {
+        case .hudWindow: return .hudWindow
+        case .underWindow: return .underWindowBackground
+        case .sidebar: return .sidebar
+        case .popover: return .popover
+        }
+    }
+}
+
 extension TerminalTheme {
 
     // MARK: - Vibrant Original Palettes

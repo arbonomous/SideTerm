@@ -1,20 +1,181 @@
 import AppKit
 import SwiftTerm
 
-/// Represents a single terminal tab backed by a `LocalProcessTerminalView`.
+/// `LocalProcessTerminalView` subclass adding Finder file/folder drag-and-drop path insertion
+/// and pane focus notifications for split-pane layouts.
+@MainActor
+final class SideTermTerminalView: LocalProcessTerminalView {
+    var onFocus: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onFocus?()
+        super.mouseDown(with: event)
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        onFocus?()
+        return super.becomeFirstResponder()
+    }
+
+    // MARK: - Drag & Drop (Finder files/folders -> shell-escaped paths)
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard sender.draggingPasteboard.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) else {
+            return []
+        }
+        layer?.borderWidth = 1.5
+        layer?.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.75).cgColor
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        layer?.borderWidth = 0
+        layer?.borderColor = nil
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        layer?.borderWidth = 0
+        layer?.borderColor = nil
+
+        guard let urls = sender.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL], !urls.isEmpty else {
+            return false
+        }
+
+        let escapedPaths = urls.map { Self.shellEscaped($0.path) }.joined(separator: " ")
+        send(txt: escapedPaths + " ")
+        window?.makeFirstResponder(self)
+        return true
+    }
+
+    private static func shellEscaped(_ path: String) -> String {
+        let safeCharacters = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/._-:@+"))
+        if path.unicodeScalars.allSatisfy({ safeCharacters.contains($0) }) {
+            return path
+        }
+        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+}
+
+/// Represents a single terminal pane inside a tab (a tab can hold one or many split panes).
+@MainActor
+final class TerminalPane {
+    let id = UUID()
+    let wrapperView = NSView()
+    let terminalView: SideTermTerminalView
+    var currentDirectory: String?
+
+    init(terminalView: SideTermTerminalView, initialDirectory: String?) {
+        self.terminalView = terminalView
+        self.currentDirectory = initialDirectory
+
+        wrapperView.translatesAutoresizingMaskIntoConstraints = false
+        wrapperView.wantsLayer = true
+        wrapperView.layer?.cornerRadius = 6
+        wrapperView.layer?.masksToBounds = true
+
+        terminalView.translatesAutoresizingMaskIntoConstraints = false
+        wrapperView.addSubview(terminalView)
+        NSLayoutConstraint.activate([
+            terminalView.leadingAnchor.constraint(equalTo: wrapperView.leadingAnchor, constant: 2),
+            terminalView.trailingAnchor.constraint(equalTo: wrapperView.trailingAnchor, constant: -2),
+            terminalView.topAnchor.constraint(equalTo: wrapperView.topAnchor, constant: 2),
+            terminalView.bottomAnchor.constraint(equalTo: wrapperView.bottomAnchor, constant: -2)
+        ])
+    }
+}
+
+/// Recursive binary tree representing split panes inside a `TerminalTab`.
+@MainActor
+final class SplitNode {
+    enum Content {
+        case leaf(TerminalPane)
+        case split(isVertical: Bool, first: SplitNode, second: SplitNode, splitView: NSSplitView)
+    }
+
+    var content: Content
+
+    init(pane: TerminalPane) {
+        self.content = .leaf(pane)
+    }
+
+    init(isVertical: Bool, first: SplitNode, second: SplitNode, splitView: NSSplitView) {
+        self.content = .split(isVertical: isVertical, first: first, second: second, splitView: splitView)
+    }
+
+    var view: NSView {
+        switch content {
+        case .leaf(let pane):
+            return pane.wrapperView
+        case .split(_, _, _, let splitView):
+            return splitView
+        }
+    }
+
+    var allPanes: [TerminalPane] {
+        switch content {
+        case .leaf(let pane):
+            return [pane]
+        case .split(_, let first, let second, _):
+            return first.allPanes + second.allPanes
+        }
+    }
+}
+
+/// Represents a single tab containing one or more split terminal panes.
 @MainActor
 final class TerminalTab {
     let id = UUID()
     var title: String
-    let terminalView: LocalProcessTerminalView
+    let rootView = NSView()
+    var rootNode: SplitNode
+    var focusedPaneID: UUID
 
-    init(title: String, terminalView: LocalProcessTerminalView) {
+    init(title: String, initialPane: TerminalPane) {
         self.title = title
-        self.terminalView = terminalView
+        self.rootNode = SplitNode(pane: initialPane)
+        self.focusedPaneID = initialPane.id
+        rootView.translatesAutoresizingMaskIntoConstraints = false
+        mountRootNode()
+    }
+
+    var allPanes: [TerminalPane] {
+        rootNode.allPanes
+    }
+
+    var focusedPane: TerminalPane? {
+        allPanes.first { $0.id == focusedPaneID } ?? allPanes.first
+    }
+
+    func mountRootNode() {
+        for subview in rootView.subviews {
+            subview.removeFromSuperview()
+        }
+        let contentView = rootNode.view
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        rootView.addSubview(contentView)
+        NSLayoutConstraint.activate([
+            contentView.leadingAnchor.constraint(equalTo: rootView.leadingAnchor),
+            contentView.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
+            contentView.topAnchor.constraint(equalTo: rootView.topAnchor),
+            contentView.bottomAnchor.constraint(equalTo: rootView.bottomAnchor)
+        ])
     }
 }
 
-/// Manages multi-tab shell sessions, the top tab-pill header bar, and the 4px inner-edge resize handle.
+/// Manages multi-tab & split-pane shell sessions, the top header bar, and the 4px inner-edge resize handle.
 @MainActor
 final class TerminalTabManager: NSObject {
     let containerView = NSView()
@@ -23,6 +184,7 @@ final class TerminalTabManager: NSObject {
     private let headerSeparator = NSView()
     private let tabScrollView = NSScrollView()
     private let tabStackView = NSStackView()
+    private let paletteButton = HeaderIconButton(symbolName: "command", accessibilityDescription: "Command Palette")
     private let newTabButton = HeaderIconButton(symbolName: "plus", accessibilityDescription: "New Tab")
     private let pinButton = HeaderIconButton(symbolName: "pin", accessibilityDescription: "Pin Panel")
     private let settingsButton = HeaderIconButton(symbolName: "gearshape", accessibilityDescription: "Settings")
@@ -40,6 +202,7 @@ final class TerminalTabManager: NSObject {
     private var isPinned: Bool = false
     private var currentTheme: TerminalTheme = .ghosttyDark
     private var currentBackgroundColor: NSColor = TerminalTheme.ghosttyDark.background
+    private var currentGradient: BackgroundGradientID = .none
     private var currentFontFamily: String = SideTermDefaults.defaultFontFamily
     private var currentFontSize: Double = SideTermDefaults.defaultFontSize
     private var currentCursorStyle: TerminalCursorStyle = .blinkBlock
@@ -48,6 +211,7 @@ final class TerminalTabManager: NSObject {
 
     var onPinToggle: (() -> Void)?
     var onOpenSettings: (() -> Void)?
+    var onOpenPalette: (() -> Void)?
     var onLiveResize: ((CGFloat) -> Void)?
     var onResizeBegan: (() -> Void)?
     var onResizeEnded: ((CGFloat) -> Void)?
@@ -58,11 +222,20 @@ final class TerminalTabManager: NSObject {
         return tabs.first { $0.id == activeTabID }
     }
 
+    var activePane: TerminalPane? {
+        activeTab?.focusedPane
+    }
+
+    private var isLightSurface: Bool {
+        (currentGradient != .none) ? currentGradient.isLight : currentBackgroundColor.isLightColor
+    }
+
     init(
         dockEdge: DockEdge,
         isPinned: Bool,
         theme: TerminalTheme,
         backgroundColor: NSColor,
+        gradient: BackgroundGradientID,
         fontFamily: String,
         fontSize: Double,
         cursorStyle: TerminalCursorStyle,
@@ -73,6 +246,7 @@ final class TerminalTabManager: NSObject {
         self.isPinned = isPinned
         self.currentTheme = theme
         self.currentBackgroundColor = backgroundColor
+        self.currentGradient = gradient
         self.currentFontFamily = fontFamily
         self.currentFontSize = fontSize
         self.currentCursorStyle = cursorStyle
@@ -102,6 +276,7 @@ final class TerminalTabManager: NSObject {
     func applyAppearance(
         theme: TerminalTheme,
         backgroundColor: NSColor,
+        gradient: BackgroundGradientID,
         fontFamily: String,
         fontSize: Double,
         cursorStyle: TerminalCursorStyle,
@@ -110,6 +285,7 @@ final class TerminalTabManager: NSObject {
     ) {
         self.currentTheme = theme
         self.currentBackgroundColor = backgroundColor
+        self.currentGradient = gradient
         self.currentFontFamily = fontFamily
         self.currentFontSize = fontSize
         self.currentCursorStyle = cursorStyle
@@ -126,13 +302,16 @@ final class TerminalTabManager: NSObject {
         let palette = terminalAnsiPalette()
 
         for tab in tabs {
-            tab.terminalView.font = font
-            tab.terminalView.nativeForegroundColor = fgColor
-            tab.terminalView.nativeBackgroundColor = bgColor
-            tab.terminalView.caretColor = caret
-            tab.terminalView.installColors(palette)
-            tab.terminalView.setCursorStyle(cursorStyle.swiftTermStyle)
-            tab.terminalView.needsDisplay = true
+            for pane in tab.allPanes {
+                pane.terminalView.font = font
+                pane.terminalView.nativeForegroundColor = fgColor
+                pane.terminalView.nativeBackgroundColor = bgColor
+                pane.terminalView.caretColor = caret
+                pane.terminalView.installColors(palette)
+                pane.terminalView.setCursorStyle(cursorStyle.swiftTermStyle)
+                pane.terminalView.needsDisplay = true
+            }
+            updatePaneFocusBorders(in: tab)
         }
 
         rebuildTabPills()
@@ -144,60 +323,77 @@ final class TerminalTabManager: NSObject {
         }
     }
 
+    /// Creates a new tab inheriting the active pane's current working directory if available.
     func newTab() {
+        let inheritedDir = activePane?.currentDirectory ?? FileManager.default.homeDirectoryForCurrentUser.path
         let shellPath = resolvedShellPath()
         let shellName = URL(fileURLWithPath: shellPath).lastPathComponent
 
-        let terminalView = LocalProcessTerminalView(frame: terminalHostView.bounds)
-        terminalView.translatesAutoresizingMaskIntoConstraints = false
-        terminalView.font = resolvedTerminalFont()
-        terminalView.optionAsMetaKey = true
-        terminalView.scrollerStyle = .overlay
-        terminalView.nativeForegroundColor = terminalForegroundColor()
-        terminalView.nativeBackgroundColor = terminalBackgroundColor()
-        terminalView.caretColor = terminalCursorColor()
-        terminalView.installColors(terminalAnsiPalette())
-        terminalView.setCursorStyle(currentCursorStyle.swiftTermStyle)
-        terminalView.processDelegate = self
-
-        let tab = TerminalTab(title: shellName, terminalView: terminalView)
+        let pane = createPane(shellPath: shellPath, workingDirectory: inheritedDir)
+        let tab = TerminalTab(title: shellName, initialPane: pane)
         tabs.append(tab)
 
-        terminalHostView.addSubview(terminalView)
+        terminalHostView.addSubview(tab.rootView)
         NSLayoutConstraint.activate([
-            terminalView.leadingAnchor.constraint(equalTo: terminalHostView.leadingAnchor),
-            terminalView.trailingAnchor.constraint(equalTo: terminalHostView.trailingAnchor),
-            terminalView.topAnchor.constraint(equalTo: terminalHostView.topAnchor),
-            terminalView.bottomAnchor.constraint(equalTo: terminalHostView.bottomAnchor)
+            tab.rootView.leadingAnchor.constraint(equalTo: terminalHostView.leadingAnchor),
+            tab.rootView.trailingAnchor.constraint(equalTo: terminalHostView.trailingAnchor),
+            tab.rootView.topAnchor.constraint(equalTo: terminalHostView.topAnchor),
+            tab.rootView.bottomAnchor.constraint(equalTo: terminalHostView.bottomAnchor)
         ])
 
         terminalHostView.layoutSubtreeIfNeeded()
-
-        let environment = buildShellEnvironment()
-        let homeDirectory = FileManager.default.homeDirectoryForCurrentUser.path
-        terminalView.startProcess(
-            executable: shellPath,
-            args: ["-l"],
-            environment: environment,
-            currentDirectory: homeDirectory
-        )
-
+        startShellProcess(in: pane, shellPath: shellPath, workingDirectory: inheritedDir)
         selectTab(id: tab.id)
     }
 
-    func closeActiveTab() {
-        guard let id = activeTabID else { return }
-        closeTab(id: id)
+    /// Splits the currently focused pane horizontally (`isVertical == true`, side-by-side)
+    /// or vertically (`isVertical == false`, top/bottom), inheriting its working directory.
+    func splitActivePane(isVertical: Bool) {
+        guard let tab = activeTab, let currentPane = tab.focusedPane else {
+            newTab()
+            return
+        }
+
+        let inheritedDir = currentPane.currentDirectory ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let shellPath = resolvedShellPath()
+        let newPane = createPane(shellPath: shellPath, workingDirectory: inheritedDir)
+        let newLeaf = SplitNode(pane: newPane)
+
+        let splitView = NSSplitView()
+        splitView.isVertical = isVertical
+        splitView.dividerStyle = .thin
+        splitView.translatesAutoresizingMaskIntoConstraints = false
+
+        if splitNode(tab.rootNode, targetPaneID: currentPane.id, with: newLeaf, splitView: splitView, isVertical: isVertical) {
+            tab.mountRootNode()
+            tab.focusedPaneID = newPane.id
+            terminalHostView.layoutSubtreeIfNeeded()
+            startShellProcess(in: newPane, shellPath: shellPath, workingDirectory: inheritedDir)
+            updatePaneFocusBorders(in: tab)
+            focusActiveTerminal(in: containerView.window)
+        }
+    }
+
+    /// Closes the focused pane; if it is the last pane in the tab, closes the tab.
+    func closeActiveTabOrPane() {
+        guard let tab = activeTab else { return }
+        if tab.allPanes.count > 1, let focused = tab.focusedPane {
+            closePane(id: focused.id, in: tab)
+        } else {
+            closeTab(id: tab.id)
+        }
     }
 
     func closeTab(id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let removed = tabs.remove(at: index)
-        removed.terminalView.processDelegate = nil
-        if removed.terminalView.process.running {
-            removed.terminalView.terminate()
+        for pane in removed.allPanes {
+            pane.terminalView.processDelegate = nil
+            if pane.terminalView.process.running {
+                pane.terminalView.terminate()
+            }
         }
-        removed.terminalView.removeFromSuperview()
+        removed.rootView.removeFromSuperview()
 
         if tabs.isEmpty {
             activeTabID = nil
@@ -214,6 +410,21 @@ final class TerminalTabManager: NSObject {
         }
     }
 
+    func focusNextPane(reverse: Bool = false) {
+        guard let tab = activeTab else { return }
+        let panes = tab.allPanes
+        guard panes.count > 1,
+              let currentIdx = panes.firstIndex(where: { $0.id == tab.focusedPaneID }) else {
+            return
+        }
+        let nextIdx = reverse
+            ? (currentIdx - 1 + panes.count) % panes.count
+            : (currentIdx + 1) % panes.count
+        tab.focusedPaneID = panes[nextIdx].id
+        updatePaneFocusBorders(in: tab)
+        focusActiveTerminal(in: containerView.window)
+    }
+
     func selectTab(at index: Int) {
         guard !tabs.isEmpty else { return }
         let clampedIndex = min(max(index, 0), tabs.count - 1)
@@ -224,28 +435,187 @@ final class TerminalTabManager: NSObject {
         guard tabs.contains(where: { $0.id == id }) else { return }
         activeTabID = id
         for tab in tabs {
-            tab.terminalView.isHidden = (tab.id != id)
+            tab.rootView.isHidden = (tab.id != id)
+            updatePaneFocusBorders(in: tab)
         }
         rebuildTabPills()
         focusActiveTerminal(in: containerView.window)
     }
 
     func focusActiveTerminal(in window: NSWindow?) {
-        guard let activeTerminal = activeTab?.terminalView else { return }
+        guard let activeTerminal = activePane?.terminalView else { return }
         window?.makeFirstResponder(activeTerminal)
+    }
+
+    func runCommandInActivePane(_ command: String) {
+        ensureInitialTab()
+        guard let terminal = activePane?.terminalView else { return }
+        terminal.send(txt: command + "\n")
+        focusActiveTerminal(in: containerView.window)
+    }
+
+    func performFindAction(_ action: NSFindPanelAction) {
+        guard let terminal = activePane?.terminalView else { return }
+        let menuItem = NSMenuItem()
+        menuItem.tag = Int(action.rawValue)
+        terminal.performFindPanelAction(menuItem)
     }
 
     func terminateAll() {
         for tab in tabs {
-            tab.terminalView.processDelegate = nil
-            if tab.terminalView.process.running {
-                tab.terminalView.terminate()
+            for pane in tab.allPanes {
+                pane.terminalView.processDelegate = nil
+                if pane.terminalView.process.running {
+                    pane.terminalView.terminate()
+                }
             }
-            tab.terminalView.removeFromSuperview()
+            tab.rootView.removeFromSuperview()
         }
         tabs.removeAll()
         activeTabID = nil
         rebuildTabPills()
+    }
+
+    // MARK: - Split Tree Helpers
+
+    private func createPane(shellPath: String, workingDirectory: String) -> TerminalPane {
+        let terminalView = SideTermTerminalView(frame: terminalHostView.bounds)
+        terminalView.font = resolvedTerminalFont()
+        terminalView.optionAsMetaKey = true
+        terminalView.scrollerStyle = .overlay
+        terminalView.nativeForegroundColor = terminalForegroundColor()
+        terminalView.nativeBackgroundColor = terminalBackgroundColor()
+        terminalView.caretColor = terminalCursorColor()
+        terminalView.installColors(terminalAnsiPalette())
+        terminalView.setCursorStyle(currentCursorStyle.swiftTermStyle)
+        terminalView.processDelegate = self
+
+        let pane = TerminalPane(terminalView: terminalView, initialDirectory: workingDirectory)
+        terminalView.onFocus = { [weak self, weak pane] in
+            guard let self, let pane else { return }
+            self.handlePaneFocused(pane)
+        }
+        return pane
+    }
+
+    private func startShellProcess(in pane: TerminalPane, shellPath: String, workingDirectory: String) {
+        let environment = buildShellEnvironment()
+        let dir = FileManager.default.fileExists(atPath: workingDirectory)
+            ? workingDirectory
+            : FileManager.default.homeDirectoryForCurrentUser.path
+        pane.terminalView.startProcess(
+            executable: shellPath,
+            args: ["-l"],
+            environment: environment,
+            currentDirectory: dir
+        )
+    }
+
+    private func handlePaneFocused(_ pane: TerminalPane) {
+        guard let tab = tabs.first(where: { $0.allPanes.contains(where: { $0.id == pane.id }) }) else {
+            return
+        }
+        if tab.focusedPaneID != pane.id {
+            tab.focusedPaneID = pane.id
+            updatePaneFocusBorders(in: tab)
+        }
+    }
+
+    private func updatePaneFocusBorders(in tab: TerminalTab) {
+        let panes = tab.allPanes
+        let showBorders = panes.count > 1
+        let activeColor = isLightSurface ? NSColor.controlAccentColor : currentTheme.accent
+        let inactiveColor = isLightSurface
+            ? NSColor.black.withAlphaComponent(0.10)
+            : NSColor.white.withAlphaComponent(0.08)
+
+        for pane in panes {
+            if showBorders {
+                let isFocused = (pane.id == tab.focusedPaneID)
+                pane.wrapperView.layer?.borderWidth = isFocused ? 1.5 : 0.5
+                pane.wrapperView.layer?.borderColor = (isFocused ? activeColor.withAlphaComponent(0.75) : inactiveColor).cgColor
+            } else {
+                pane.wrapperView.layer?.borderWidth = 0
+                pane.wrapperView.layer?.borderColor = nil
+            }
+        }
+    }
+
+    private func splitNode(
+        _ node: SplitNode,
+        targetPaneID: UUID,
+        with newLeaf: SplitNode,
+        splitView: NSSplitView,
+        isVertical: Bool
+    ) -> Bool {
+        switch node.content {
+        case .leaf(let pane):
+            guard pane.id == targetPaneID else { return false }
+            let existingLeaf = SplitNode(pane: pane)
+            pane.wrapperView.removeFromSuperview()
+            splitView.addArrangedSubview(existingLeaf.view)
+            splitView.addArrangedSubview(newLeaf.view)
+            node.content = .split(isVertical: isVertical, first: existingLeaf, second: newLeaf, splitView: splitView)
+            return true
+
+        case .split(_, let first, let second, _):
+            if splitNode(first, targetPaneID: targetPaneID, with: newLeaf, splitView: splitView, isVertical: isVertical) {
+                return true
+            }
+            return splitNode(second, targetPaneID: targetPaneID, with: newLeaf, splitView: splitView, isVertical: isVertical)
+        }
+    }
+
+    private func closePane(id: UUID, in tab: TerminalTab) {
+        guard let pane = tab.allPanes.first(where: { $0.id == id }) else { return }
+        pane.terminalView.processDelegate = nil
+        if pane.terminalView.process.running {
+            pane.terminalView.terminate()
+        }
+
+        if let remaining = removePane(id: id, from: tab.rootNode) {
+            tab.rootNode = remaining
+            tab.mountRootNode()
+            if tab.focusedPaneID == id, let nextPane = tab.allPanes.first {
+                tab.focusedPaneID = nextPane.id
+            }
+            updatePaneFocusBorders(in: tab)
+            terminalHostView.layoutSubtreeIfNeeded()
+            focusActiveTerminal(in: containerView.window)
+        } else {
+            closeTab(id: tab.id)
+        }
+    }
+
+    private func removePane(id: UUID, from node: SplitNode) -> SplitNode? {
+        switch node.content {
+        case .leaf(let pane):
+            return pane.id == id ? nil : node
+
+        case .split(let isVertical, let first, let second, let splitView):
+            let newFirst = removePane(id: id, from: first)
+            let newSecond = removePane(id: id, from: second)
+
+            switch (newFirst, newSecond) {
+            case (nil, nil):
+                return nil
+            case (let survivor?, nil):
+                survivor.view.removeFromSuperview()
+                return survivor
+            case (nil, let survivor?):
+                survivor.view.removeFromSuperview()
+                return survivor
+            case (let f?, let s?):
+                for v in splitView.arrangedSubviews {
+                    splitView.removeArrangedSubview(v)
+                    v.removeFromSuperview()
+                }
+                splitView.addArrangedSubview(f.view)
+                splitView.addArrangedSubview(s.view)
+                node.content = .split(isVertical: isVertical, first: f, second: s, splitView: splitView)
+                return node
+            }
+        }
     }
 
     // MARK: - View Hierarchy
@@ -254,15 +624,12 @@ final class TerminalTabManager: NSObject {
         containerView.translatesAutoresizingMaskIntoConstraints = false
         containerView.wantsLayer = true
 
-        // Header bar
         headerView.translatesAutoresizingMaskIntoConstraints = false
         headerView.wantsLayer = true
 
         headerSeparator.translatesAutoresizingMaskIntoConstraints = false
         headerSeparator.wantsLayer = true
-        headerSeparator.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
 
-        // Tab scroll view + horizontal stack
         tabStackView.orientation = .horizontal
         tabStackView.alignment = .centerY
         tabStackView.spacing = 6
@@ -280,7 +647,11 @@ final class TerminalTabManager: NSObject {
         tabScrollView.hasVerticalScroller = false
         tabScrollView.borderType = .noBorder
 
-        // Header icon buttons (+, Pin, Settings)
+        paletteButton.toolTip = "Command Palette & Snippets (⌘K)"
+        paletteButton.onClick = { [weak self] in
+            self?.onOpenPalette?()
+        }
+
         newTabButton.toolTip = "New Tab (⌘T)"
         newTabButton.onClick = { [weak self] in
             self?.newTab()
@@ -296,12 +667,10 @@ final class TerminalTabManager: NSObject {
             self?.onOpenSettings?()
         }
 
-        // Terminal container
         terminalHostView.translatesAutoresizingMaskIntoConstraints = false
         terminalHostView.wantsLayer = true
         terminalHostView.layer?.masksToBounds = true
 
-        // 4px inner-edge resize handle
         resizeHandle.translatesAutoresizingMaskIntoConstraints = false
         resizeHandle.dockEdge = dockEdge
         resizeHandle.onResizeBegan = { [weak self] in
@@ -315,6 +684,7 @@ final class TerminalTabManager: NSObject {
         }
 
         headerView.addSubview(tabScrollView)
+        headerView.addSubview(paletteButton)
         headerView.addSubview(newTabButton)
         headerView.addSubview(pinButton)
         headerView.addSubview(settingsButton)
@@ -331,16 +701,21 @@ final class TerminalTabManager: NSObject {
             tabStackView.heightAnchor.constraint(equalTo: tabScrollView.heightAnchor),
 
             tabScrollView.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 12),
-            tabScrollView.trailingAnchor.constraint(equalTo: newTabButton.leadingAnchor, constant: -8),
+            tabScrollView.trailingAnchor.constraint(equalTo: paletteButton.leadingAnchor, constant: -6),
             tabScrollView.topAnchor.constraint(equalTo: headerView.topAnchor),
             tabScrollView.bottomAnchor.constraint(equalTo: headerView.bottomAnchor),
 
-            newTabButton.trailingAnchor.constraint(equalTo: pinButton.leadingAnchor, constant: -4),
+            paletteButton.trailingAnchor.constraint(equalTo: newTabButton.leadingAnchor, constant: -3),
+            paletteButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+            paletteButton.widthAnchor.constraint(equalToConstant: 26),
+            paletteButton.heightAnchor.constraint(equalToConstant: 26),
+
+            newTabButton.trailingAnchor.constraint(equalTo: pinButton.leadingAnchor, constant: -3),
             newTabButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
             newTabButton.widthAnchor.constraint(equalToConstant: 26),
             newTabButton.heightAnchor.constraint(equalToConstant: 26),
 
-            pinButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -4),
+            pinButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -3),
             pinButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
             pinButton.widthAnchor.constraint(equalToConstant: 26),
             pinButton.heightAnchor.constraint(equalToConstant: 26),
@@ -358,11 +733,10 @@ final class TerminalTabManager: NSObject {
             headerSeparator.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
             headerSeparator.trailingAnchor.constraint(equalTo: headerView.trailingAnchor),
 
-            // Generous 12px inner padding around the terminal view
-            terminalHostView.topAnchor.constraint(equalTo: headerSeparator.bottomAnchor, constant: 12),
-            terminalHostView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor, constant: -12),
-            terminalHostView.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 12),
-            terminalHostView.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -12),
+            terminalHostView.topAnchor.constraint(equalTo: headerSeparator.bottomAnchor, constant: 10),
+            terminalHostView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor, constant: -10),
+            terminalHostView.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 10),
+            terminalHostView.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -10),
 
             resizeHandle.topAnchor.constraint(equalTo: containerView.topAnchor),
             resizeHandle.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
@@ -400,7 +774,7 @@ final class TerminalTabManager: NSObject {
     }
 
     private func updateChromeContrast() {
-        let isLight = currentBackgroundColor.isLightColor
+        let isLight = isLightSurface
         let iconTint = isLight
             ? NSColor.black.withAlphaComponent(0.75)
             : NSColor.white.withAlphaComponent(0.85)
@@ -408,6 +782,9 @@ final class TerminalTabManager: NSObject {
         headerSeparator.layer?.backgroundColor = isLight
             ? NSColor.black.withAlphaComponent(0.10).cgColor
             : NSColor.white.withAlphaComponent(0.10).cgColor
+
+        paletteButton.isLightBackground = isLight
+        paletteButton.setSymbol("command", accessibilityDescription: "Command Palette", tintColor: iconTint)
 
         newTabButton.isLightBackground = isLight
         newTabButton.setSymbol("plus", accessibilityDescription: "New Tab", tintColor: iconTint)
@@ -420,7 +797,7 @@ final class TerminalTabManager: NSObject {
     }
 
     private func updatePinButtonAppearance() {
-        let isLight = currentBackgroundColor.isLightColor
+        let isLight = isLightSurface
         let symbol = isPinned ? "pin.fill" : "pin"
         let defaultTint = isLight
             ? NSColor.black.withAlphaComponent(0.75)
@@ -440,7 +817,7 @@ final class TerminalTabManager: NSObject {
             view.removeFromSuperview()
         }
 
-        let isLight = currentBackgroundColor.isLightColor
+        let isLight = isLightSurface
         let pillAccent = isLight ? NSColor.controlAccentColor : currentTheme.accent
 
         for (index, tab) in tabs.enumerated() {
@@ -503,25 +880,28 @@ final class TerminalTabManager: NSObject {
         if useVibrancy {
             return .clear
         }
+        if currentGradient != .none {
+            return .clear
+        }
         return currentBackgroundColor.withAlphaComponent(CGFloat(panelOpacity))
     }
 
     private func terminalForegroundColor() -> NSColor {
-        if currentBackgroundColor.isLightColor {
+        if isLightSurface {
             return TerminalTheme.nsColor(hex: 0x1A1D24)
         }
         return currentTheme.foreground
     }
 
     private func terminalCursorColor() -> NSColor {
-        if currentBackgroundColor.isLightColor {
+        if isLightSurface {
             return TerminalTheme.nsColor(hex: 0x1D4ED8)
         }
         return currentTheme.cursor
     }
 
     private func terminalAnsiPalette() -> [SwiftTerm.Color] {
-        if currentBackgroundColor.isLightColor {
+        if isLightSurface {
             return TerminalTheme.lightBackgroundPalette
         }
         return currentTheme.swiftTermPalette
@@ -532,8 +912,7 @@ final class TerminalTabManager: NSObject {
 
 extension TerminalTabManager: LocalProcessTerminalViewDelegate {
     nonisolated func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {
-        // SwiftTerm's LocalProcessTerminalView automatically invokes PseudoTerminalHelpers.setWinSize
-        // on the master PTY descriptor to deliver SIGWINCH to the child shell process.
+        // SwiftTerm automatically delivers SIGWINCH via PseudoTerminalHelpers.setWinSize.
     }
 
     nonisolated func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
@@ -541,7 +920,9 @@ extension TerminalTabManager: LocalProcessTerminalViewDelegate {
         guard !trimmed.isEmpty else { return }
         Task { @MainActor [weak self] in
             guard let self,
-                  let tab = self.tabs.first(where: { $0.terminalView === source }) else { return }
+                  let tab = self.tabs.first(where: { $0.allPanes.contains(where: { $0.terminalView === source }) }) else {
+                return
+            }
             if tab.title != trimmed {
                 tab.title = trimmed
                 self.rebuildTabPills()
@@ -551,18 +932,22 @@ extension TerminalTabManager: LocalProcessTerminalViewDelegate {
 
     nonisolated func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
         guard let directory, !directory.isEmpty else { return }
-        let folderName: String
+        let localPath: String
         if let url = URL(string: directory), url.isFileURL {
-            folderName = url.lastPathComponent
+            localPath = url.path
         } else {
-            folderName = URL(fileURLWithPath: directory).lastPathComponent
+            localPath = directory
         }
-        guard !folderName.isEmpty else { return }
+        let folderName = URL(fileURLWithPath: localPath).lastPathComponent
 
         Task { @MainActor [weak self] in
             guard let self,
-                  let tab = self.tabs.first(where: { $0.terminalView === source }) else { return }
-            if tab.title != folderName {
+                  let tab = self.tabs.first(where: { $0.allPanes.contains(where: { $0.terminalView === source }) }),
+                  let pane = tab.allPanes.first(where: { $0.terminalView === source }) else {
+                return
+            }
+            pane.currentDirectory = localPath
+            if !folderName.isEmpty, tab.focusedPaneID == pane.id, tab.title != folderName {
                 tab.title = folderName
                 self.rebuildTabPills()
             }
@@ -572,8 +957,15 @@ extension TerminalTabManager: LocalProcessTerminalViewDelegate {
     nonisolated func processTerminated(source: TerminalView, exitCode: Int32?) {
         Task { @MainActor [weak self] in
             guard let self,
-                  let tab = self.tabs.first(where: { $0.terminalView === source }) else { return }
-            self.closeTab(id: tab.id)
+                  let tab = self.tabs.first(where: { $0.allPanes.contains(where: { $0.terminalView === source }) }),
+                  let pane = tab.allPanes.first(where: { $0.terminalView === source }) else {
+                return
+            }
+            if tab.allPanes.count > 1 {
+                self.closePane(id: pane.id, in: tab)
+            } else {
+                self.closeTab(id: tab.id)
+            }
         }
     }
 }
