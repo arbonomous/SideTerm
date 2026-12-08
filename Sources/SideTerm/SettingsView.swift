@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import KeyboardShortcuts
 
@@ -32,13 +33,41 @@ enum SideTermDefaults {
     static let panelOpacityKey = "sideTerm.panelOpacity"
     static let hoverToPeekKey = "sideTerm.hoverToPeek"
     static let autoHideOnBlurKey = "sideTerm.autoHideOnBlur"
+    static let themeIDKey = "sideTerm.themeID"
+    static let fontFamilyKey = "sideTerm.fontFamily"
+    static let fontSizeKey = "sideTerm.fontSize"
+    static let cursorStyleKey = "sideTerm.cursorStyle"
 
     static let minPanelWidth: CGFloat = 300
     static let maxPanelWidth: CGFloat = 900
     static let defaultPanelWidth: Double = 520
-    static let minOpacity: Double = 0.55
+    static let minOpacity: Double = 0.35
     static let maxOpacity: Double = 1.0
-    static let defaultPanelOpacity: Double = 0.94
+    static let defaultPanelOpacity: Double = 0.78
+    static let minFontSize: Double = 10
+    static let maxFontSize: Double = 24
+    static let defaultFontSize: Double = 13
+    static let defaultFontFamily: String = "SF Mono"
+
+    static let candidateFontFamilies: [String] = [
+        "SF Mono",
+        "Menlo",
+        "Monaco",
+        "JetBrains Mono",
+        "Fira Code",
+        "MesloLGS NF",
+        "Hack",
+        "Cascadia Code",
+        "Source Code Pro"
+    ]
+
+    static var availableFontFamilies: [String] {
+        let installed = Set(NSFontManager.shared.availableFontFamilies)
+        let filtered = candidateFontFamilies.filter { family in
+            family == "SF Mono" || installed.contains(family)
+        }
+        return filtered.isEmpty ? ["SF Mono", "Menlo", "Monaco"] : filtered
+    }
 
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
@@ -48,7 +77,11 @@ enum SideTermDefaults {
             useVibrancyKey: true,
             panelOpacityKey: defaultPanelOpacity,
             hoverToPeekKey: true,
-            autoHideOnBlurKey: true
+            autoHideOnBlurKey: true,
+            themeIDKey: TerminalThemeID.ghosttyDark.rawValue,
+            fontFamilyKey: defaultFontFamily,
+            fontSizeKey: defaultFontSize,
+            cursorStyleKey: TerminalCursorStyle.blinkBlock.rawValue
         ])
     }
 
@@ -108,6 +141,54 @@ enum SideTermDefaults {
         get { UserDefaults.standard.bool(forKey: autoHideOnBlurKey) }
         set { UserDefaults.standard.set(newValue, forKey: autoHideOnBlurKey) }
     }
+
+    static var themeID: TerminalThemeID {
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: themeIDKey),
+                  let id = TerminalThemeID(rawValue: raw) else {
+                return .ghosttyDark
+            }
+            return id
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: themeIDKey)
+        }
+    }
+
+    static var fontFamily: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: fontFamilyKey)
+            return (stored?.isEmpty == false) ? stored! : defaultFontFamily
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: fontFamilyKey)
+        }
+    }
+
+    static var fontSize: Double {
+        get {
+            let stored = UserDefaults.standard.double(forKey: fontSizeKey)
+            guard stored > 0 else { return defaultFontSize }
+            return min(max(stored, minFontSize), maxFontSize)
+        }
+        set {
+            let clamped = min(max(newValue, minFontSize), maxFontSize)
+            UserDefaults.standard.set(clamped, forKey: fontSizeKey)
+        }
+    }
+
+    static var cursorStyle: TerminalCursorStyle {
+        get {
+            guard let raw = UserDefaults.standard.string(forKey: cursorStyleKey),
+                  let style = TerminalCursorStyle(rawValue: raw) else {
+                return .blinkBlock
+            }
+            return style
+        }
+        set {
+            UserDefaults.standard.set(newValue.rawValue, forKey: cursorStyleKey)
+        }
+    }
 }
 
 /// Native macOS Settings window content backed by `@AppStorage`.
@@ -118,11 +199,31 @@ struct SettingsView: View {
     @AppStorage(SideTermDefaults.panelOpacityKey) private var panelOpacity: Double = SideTermDefaults.defaultPanelOpacity
     @AppStorage(SideTermDefaults.hoverToPeekKey) private var hoverToPeek: Bool = true
     @AppStorage(SideTermDefaults.autoHideOnBlurKey) private var autoHideOnBlur: Bool = true
+    @AppStorage(SideTermDefaults.themeIDKey) private var themeIDRaw: String = TerminalThemeID.ghosttyDark.rawValue
+    @AppStorage(SideTermDefaults.fontFamilyKey) private var fontFamily: String = SideTermDefaults.defaultFontFamily
+    @AppStorage(SideTermDefaults.fontSizeKey) private var fontSize: Double = SideTermDefaults.defaultFontSize
+    @AppStorage(SideTermDefaults.cursorStyleKey) private var cursorStyleRaw: String = TerminalCursorStyle.blinkBlock.rawValue
+
+    private let fontFamilies = SideTermDefaults.availableFontFamilies
 
     private var dockEdgeBinding: Binding<DockEdge> {
         Binding(
             get: { DockEdge(rawValue: dockEdgeRaw) ?? .left },
             set: { dockEdgeRaw = $0.rawValue }
+        )
+    }
+
+    private var themeBinding: Binding<TerminalThemeID> {
+        Binding(
+            get: { TerminalThemeID(rawValue: themeIDRaw) ?? .ghosttyDark },
+            set: { themeIDRaw = $0.rawValue }
+        )
+    }
+
+    private var cursorStyleBinding: Binding<TerminalCursorStyle> {
+        Binding(
+            get: { TerminalCursorStyle(rawValue: cursorStyleRaw) ?? .blinkBlock },
+            set: { cursorStyleRaw = $0.rawValue }
         )
     }
 
@@ -156,12 +257,51 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Appearance") {
+            Section("Theme & Typography") {
+                Picker("Color Theme", selection: themeBinding) {
+                    ForEach(TerminalThemeID.allCases) { themeID in
+                        HStack(spacing: 8) {
+                            ThemeSwatchView(theme: themeID.theme)
+                            Text(themeID.displayName)
+                        }
+                        .tag(themeID)
+                    }
+                }
+
+                Picker("Font Family", selection: $fontFamily) {
+                    ForEach(fontFamilies, id: \.self) { family in
+                        Text(family).tag(family)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Font Size")
+                        Spacer()
+                        Text("\(Int(fontSize.rounded())) pt")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: $fontSize,
+                        in: SideTermDefaults.minFontSize...SideTermDefaults.maxFontSize,
+                        step: 1
+                    )
+                }
+
+                Picker("Cursor Style", selection: cursorStyleBinding) {
+                    ForEach(TerminalCursorStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+            }
+
+            Section("Frosted Glass") {
                 Toggle("Frosted Glass Vibrancy", isOn: $useVibrancy)
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Background Opacity")
+                        Text(useVibrancy ? "Glass Tint Density" : "Background Opacity")
                         Spacer()
                         Text("\(Int((panelOpacity * 100).rounded()))%")
                             .monospacedDigit()
@@ -181,6 +321,22 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440, height: 390)
+        .frame(width: 460, height: 575)
+    }
+}
+
+private struct ThemeSwatchView: View {
+    let theme: TerminalTheme
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Circle()
+                .fill(Color(nsColor: theme.background))
+                .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 0.5))
+                .frame(width: 10, height: 10)
+            Circle()
+                .fill(Color(nsColor: theme.accent))
+                .frame(width: 10, height: 10)
+        }
     }
 }

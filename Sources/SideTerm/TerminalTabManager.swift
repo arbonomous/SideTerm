@@ -23,8 +23,9 @@ final class TerminalTabManager: NSObject {
     private let headerSeparator = NSView()
     private let tabScrollView = NSScrollView()
     private let tabStackView = NSStackView()
-    private let newTabButton = NSButton()
-    private let pinButton = NSButton()
+    private let newTabButton = HeaderIconButton(symbolName: "plus", accessibilityDescription: "New Tab")
+    private let pinButton = HeaderIconButton(symbolName: "pin", accessibilityDescription: "Pin Panel")
+    private let settingsButton = HeaderIconButton(symbolName: "gearshape", accessibilityDescription: "Settings")
     private let terminalHostView = NSView()
     private let resizeHandle = EdgeResizeHandleView()
 
@@ -37,10 +38,15 @@ final class TerminalTabManager: NSObject {
     private(set) var activeTabID: UUID?
     private var dockEdge: DockEdge = .left
     private var isPinned: Bool = false
+    private var currentTheme: TerminalTheme = .ghosttyDark
+    private var currentFontFamily: String = SideTermDefaults.defaultFontFamily
+    private var currentFontSize: Double = SideTermDefaults.defaultFontSize
+    private var currentCursorStyle: TerminalCursorStyle = .blinkBlock
     private var useVibrancy: Bool = true
     private var panelOpacity: Double = SideTermDefaults.defaultPanelOpacity
 
     var onPinToggle: (() -> Void)?
+    var onOpenSettings: (() -> Void)?
     var onLiveResize: ((CGFloat) -> Void)?
     var onResizeBegan: (() -> Void)?
     var onResizeEnded: ((CGFloat) -> Void)?
@@ -51,13 +57,27 @@ final class TerminalTabManager: NSObject {
         return tabs.first { $0.id == activeTabID }
     }
 
-    init(dockEdge: DockEdge, isPinned: Bool, useVibrancy: Bool, opacity: Double) {
+    init(
+        dockEdge: DockEdge,
+        isPinned: Bool,
+        theme: TerminalTheme,
+        fontFamily: String,
+        fontSize: Double,
+        cursorStyle: TerminalCursorStyle,
+        useVibrancy: Bool,
+        opacity: Double
+    ) {
         self.dockEdge = dockEdge
         self.isPinned = isPinned
+        self.currentTheme = theme
+        self.currentFontFamily = fontFamily
+        self.currentFontSize = fontSize
+        self.currentCursorStyle = cursorStyle
         self.useVibrancy = useVibrancy
         self.panelOpacity = opacity
         super.init()
         setupViewHierarchy()
+        resizeHandle.accentColor = theme.accent
         updatePinButtonAppearance()
         updateEdgeConstraints()
     }
@@ -76,14 +96,39 @@ final class TerminalTabManager: NSObject {
         updatePinButtonAppearance()
     }
 
-    func applyAppearance(useVibrancy: Bool, opacity: Double) {
+    func applyAppearance(
+        theme: TerminalTheme,
+        fontFamily: String,
+        fontSize: Double,
+        cursorStyle: TerminalCursorStyle,
+        useVibrancy: Bool,
+        opacity: Double
+    ) {
+        self.currentTheme = theme
+        self.currentFontFamily = fontFamily
+        self.currentFontSize = fontSize
+        self.currentCursorStyle = cursorStyle
         self.useVibrancy = useVibrancy
         self.panelOpacity = opacity
+
+        resizeHandle.accentColor = theme.accent
+        updatePinButtonAppearance()
+
+        let font = resolvedTerminalFont()
         let bgColor = terminalBackgroundColor()
+        let palette = theme.swiftTermPalette
+
         for tab in tabs {
+            tab.terminalView.font = font
+            tab.terminalView.nativeForegroundColor = theme.foreground
             tab.terminalView.nativeBackgroundColor = bgColor
+            tab.terminalView.caretColor = theme.cursor
+            tab.terminalView.installColors(palette)
+            tab.terminalView.setCursorStyle(cursorStyle.swiftTermStyle)
             tab.terminalView.needsDisplay = true
         }
+
+        rebuildTabPills()
     }
 
     func ensureInitialTab() {
@@ -100,9 +145,12 @@ final class TerminalTabManager: NSObject {
         terminalView.translatesAutoresizingMaskIntoConstraints = false
         terminalView.font = resolvedTerminalFont()
         terminalView.optionAsMetaKey = true
-        terminalView.nativeForegroundColor = NSColor(calibratedWhite: 0.93, alpha: 1.0)
+        terminalView.scrollerStyle = .overlay
+        terminalView.nativeForegroundColor = currentTheme.foreground
         terminalView.nativeBackgroundColor = terminalBackgroundColor()
-        terminalView.caretColor = NSColor.controlAccentColor
+        terminalView.caretColor = currentTheme.cursor
+        terminalView.installColors(currentTheme.swiftTermPalette)
+        terminalView.setCursorStyle(currentCursorStyle.swiftTermStyle)
         terminalView.processDelegate = self
 
         let tab = TerminalTab(title: shellName, terminalView: terminalView)
@@ -225,23 +273,21 @@ final class TerminalTabManager: NSObject {
         tabScrollView.hasVerticalScroller = false
         tabScrollView.borderType = .noBorder
 
-        // New tab button (+)
-        newTabButton.translatesAutoresizingMaskIntoConstraints = false
-        newTabButton.bezelStyle = .texturedRounded
-        newTabButton.isBordered = false
-        newTabButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New Tab")
-        newTabButton.contentTintColor = NSColor.labelColor.withAlphaComponent(0.8)
+        // Header icon buttons (+, Pin, Settings)
         newTabButton.toolTip = "New Tab (⌘T)"
-        newTabButton.target = self
-        newTabButton.action = #selector(handleNewTabClick)
+        newTabButton.onClick = { [weak self] in
+            self?.newTab()
+        }
 
-        // Pin button
-        pinButton.translatesAutoresizingMaskIntoConstraints = false
-        pinButton.bezelStyle = .texturedRounded
-        pinButton.isBordered = false
-        pinButton.toolTip = "Pin Panel (disable auto-hide)"
-        pinButton.target = self
-        pinButton.action = #selector(handlePinClick)
+        pinButton.toolTip = "Pin Panel (keep open on focus loss)"
+        pinButton.onClick = { [weak self] in
+            self?.onPinToggle?()
+        }
+
+        settingsButton.toolTip = "Settings (⌘,)"
+        settingsButton.onClick = { [weak self] in
+            self?.onOpenSettings?()
+        }
 
         // Terminal container
         terminalHostView.translatesAutoresizingMaskIntoConstraints = false
@@ -264,60 +310,62 @@ final class TerminalTabManager: NSObject {
         headerView.addSubview(tabScrollView)
         headerView.addSubview(newTabButton)
         headerView.addSubview(pinButton)
+        headerView.addSubview(settingsButton)
 
         containerView.addSubview(headerView)
         containerView.addSubview(headerSeparator)
         containerView.addSubview(terminalHostView)
         containerView.addSubview(resizeHandle)
 
-        // Constraints for tab stack inside scroll view
         NSLayoutConstraint.activate([
             tabStackView.topAnchor.constraint(equalTo: clipView.topAnchor),
             tabStackView.bottomAnchor.constraint(equalTo: clipView.bottomAnchor),
             tabStackView.leadingAnchor.constraint(equalTo: clipView.leadingAnchor),
             tabStackView.heightAnchor.constraint(equalTo: tabScrollView.heightAnchor),
 
-            tabScrollView.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 10),
-            tabScrollView.trailingAnchor.constraint(equalTo: newTabButton.leadingAnchor, constant: -6),
+            tabScrollView.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 12),
+            tabScrollView.trailingAnchor.constraint(equalTo: newTabButton.leadingAnchor, constant: -8),
             tabScrollView.topAnchor.constraint(equalTo: headerView.topAnchor),
             tabScrollView.bottomAnchor.constraint(equalTo: headerView.bottomAnchor),
 
             newTabButton.trailingAnchor.constraint(equalTo: pinButton.leadingAnchor, constant: -4),
             newTabButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-            newTabButton.widthAnchor.constraint(equalToConstant: 24),
-            newTabButton.heightAnchor.constraint(equalToConstant: 24),
+            newTabButton.widthAnchor.constraint(equalToConstant: 26),
+            newTabButton.heightAnchor.constraint(equalToConstant: 26),
 
-            pinButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -10),
+            pinButton.trailingAnchor.constraint(equalTo: settingsButton.leadingAnchor, constant: -4),
             pinButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-            pinButton.widthAnchor.constraint(equalToConstant: 24),
-            pinButton.heightAnchor.constraint(equalToConstant: 24),
+            pinButton.widthAnchor.constraint(equalToConstant: 26),
+            pinButton.heightAnchor.constraint(equalToConstant: 26),
+
+            settingsButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -10),
+            settingsButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+            settingsButton.widthAnchor.constraint(equalToConstant: 26),
+            settingsButton.heightAnchor.constraint(equalToConstant: 26),
 
             headerView.topAnchor.constraint(equalTo: containerView.topAnchor),
-            headerView.heightAnchor.constraint(equalToConstant: 36),
+            headerView.heightAnchor.constraint(equalToConstant: 38),
 
             headerSeparator.topAnchor.constraint(equalTo: headerView.bottomAnchor),
             headerSeparator.heightAnchor.constraint(equalToConstant: 1),
             headerSeparator.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
             headerSeparator.trailingAnchor.constraint(equalTo: headerView.trailingAnchor),
 
-            terminalHostView.topAnchor.constraint(equalTo: headerSeparator.bottomAnchor, constant: 6),
-            terminalHostView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor, constant: -6),
+            // Generous 12px inner padding around the terminal view
+            terminalHostView.topAnchor.constraint(equalTo: headerSeparator.bottomAnchor, constant: 12),
+            terminalHostView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor, constant: -12),
+            terminalHostView.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 12),
+            terminalHostView.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -12),
 
             resizeHandle.topAnchor.constraint(equalTo: containerView.topAnchor),
             resizeHandle.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
             resizeHandle.widthAnchor.constraint(equalToConstant: 4)
         ])
 
-        // Edge-dependent constraints (reconfigured whenever dockEdge changes)
         resizeHandleLeadingConstraint = resizeHandle.leadingAnchor.constraint(equalTo: containerView.leadingAnchor)
         resizeHandleTrailingConstraint = resizeHandle.trailingAnchor.constraint(equalTo: containerView.trailingAnchor)
-        contentLeadingConstraint = headerView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 4)
+        contentLeadingConstraint = headerView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor)
         contentTrailingConstraint = headerView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor)
-
-        NSLayoutConstraint.activate([
-            terminalHostView.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 8),
-            terminalHostView.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -8)
-        ])
     }
 
     private func updateEdgeConstraints() {
@@ -328,13 +376,11 @@ final class TerminalTabManager: NSObject {
 
         switch dockEdge {
         case .right:
-            // Inner edge is the LEFT side of the panel.
             resizeHandleLeadingConstraint = resizeHandle.leadingAnchor.constraint(equalTo: containerView.leadingAnchor)
             contentLeadingConstraint = headerView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 4)
             contentTrailingConstraint = headerView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor)
             resizeHandleLeadingConstraint?.isActive = true
         case .left:
-            // Inner edge is the RIGHT side of the panel.
             resizeHandleTrailingConstraint = resizeHandle.trailingAnchor.constraint(equalTo: containerView.trailingAnchor)
             contentLeadingConstraint = headerView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor)
             contentTrailingConstraint = headerView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -4)
@@ -348,10 +394,11 @@ final class TerminalTabManager: NSObject {
 
     private func updatePinButtonAppearance() {
         let symbol = isPinned ? "pin.fill" : "pin"
-        pinButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: isPinned ? "Unpin Panel" : "Pin Panel")
-        pinButton.contentTintColor = isPinned
-            ? NSColor.controlAccentColor
-            : NSColor.labelColor.withAlphaComponent(0.75)
+        pinButton.setSymbol(
+            symbol,
+            accessibilityDescription: isPinned ? "Unpin Panel" : "Pin Panel",
+            tintColor: isPinned ? currentTheme.accent : NSColor.white.withAlphaComponent(0.85)
+        )
         pinButton.toolTip = isPinned ? "Unpin Panel (enable auto-hide)" : "Pin Panel (keep open on focus loss)"
     }
 
@@ -366,7 +413,8 @@ final class TerminalTabManager: NSObject {
                 title: tab.title,
                 shortcutIndex: index + 1,
                 isActive: tab.id == activeTabID,
-                showClose: tabs.count > 1,
+                allowClose: tabs.count > 1,
+                accentColor: currentTheme.accent,
                 onSelect: { [weak self] in
                     self?.selectTab(id: tab.id)
                 },
@@ -376,14 +424,6 @@ final class TerminalTabManager: NSObject {
             )
             tabStackView.addArrangedSubview(pill)
         }
-    }
-
-    @objc private func handleNewTabClick() {
-        newTab()
-    }
-
-    @objc private func handlePinClick() {
-        onPinToggle?()
     }
 
     // MARK: - Shell & Appearance Helpers
@@ -408,17 +448,26 @@ final class TerminalTabManager: NSObject {
     }
 
     private func resolvedTerminalFont() -> NSFont {
-        if let sfMono = NSFont(name: "SFMono-Regular", size: 13) {
-            return sfMono
+        let size = CGFloat(min(max(currentFontSize, SideTermDefaults.minFontSize), SideTermDefaults.maxFontSize))
+        if currentFontFamily == "SF Mono" {
+            return NSFont(name: "SFMono-Regular", size: size)
+                ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         }
-        return NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        if let custom = NSFont(name: currentFontFamily, size: size) {
+            return custom
+        }
+        let descriptor = NSFontDescriptor(fontAttributes: [.family: currentFontFamily])
+        if let matched = NSFont(descriptor: descriptor, size: size) {
+            return matched
+        }
+        return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }
 
     private func terminalBackgroundColor() -> NSColor {
         if useVibrancy {
             return .clear
         }
-        return NSColor(calibratedRed: 0.09, green: 0.10, blue: 0.12, alpha: CGFloat(panelOpacity))
+        return currentTheme.background.withAlphaComponent(CGFloat(panelOpacity))
     }
 }
 
@@ -472,64 +521,177 @@ extension TerminalTabManager: LocalProcessTerminalViewDelegate {
     }
 }
 
+// MARK: - HeaderIconButton
+
+/// Crisp bright SF Symbol header button with a subtle rounded hover highlight pill.
+@MainActor
+private final class HeaderIconButton: NSView {
+    private let imageView = NSImageView()
+    private var trackingArea: NSTrackingArea?
+    private var isHovered = false {
+        didSet { updateBackground() }
+    }
+
+    var onClick: (() -> Void)?
+
+    init(symbolName: String, accessibilityDescription: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 6
+
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.imageScaling = .scaleProportionallyDown
+        addSubview(imageView)
+
+        NSLayoutConstraint.activate([
+            imageView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            imageView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            imageView.widthAnchor.constraint(equalToConstant: 14),
+            imageView.heightAnchor.constraint(equalToConstant: 14)
+        ])
+
+        setSymbol(
+            symbolName,
+            accessibilityDescription: accessibilityDescription,
+            tintColor: NSColor.white.withAlphaComponent(0.85)
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func setSymbol(_ name: String, accessibilityDescription: String, tintColor: NSColor) {
+        let config = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: accessibilityDescription)?
+            .withSymbolConfiguration(config)
+        imageView.image = image
+        imageView.contentTintColor = tintColor
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(0.20).cgColor
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        updateBackground()
+        let point = convert(event.locationInWindow, from: nil)
+        if bounds.contains(point) {
+            onClick?()
+        }
+    }
+
+    private func updateBackground() {
+        layer?.backgroundColor = isHovered
+            ? NSColor.white.withAlphaComponent(0.13).cgColor
+            : NSColor.clear.cgColor
+    }
+}
+
 // MARK: - TabPillView
 
-/// Compact pill button displayed in the header bar for each open terminal tab.
+/// Compact tab pill with subtle active accent indicator and hover-to-reveal close button.
 @MainActor
 private final class TabPillView: NSView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let closeButton = NSButton()
+    private let accentBar = NSView()
+    private var trackingArea: NSTrackingArea?
+
+    private let isActive: Bool
+    private let allowClose: Bool
     private let onSelect: () -> Void
     private let onClose: () -> Void
+    private var isHovered = false {
+        didSet { updateHoverAppearance() }
+    }
 
     init(
         title: String,
         shortcutIndex: Int,
         isActive: Bool,
-        showClose: Bool,
+        allowClose: Bool,
+        accentColor: NSColor,
         onSelect: @escaping () -> Void,
         onClose: @escaping () -> Void
     ) {
+        self.isActive = isActive
+        self.allowClose = allowClose
         self.onSelect = onSelect
         self.onClose = onClose
         super.init(frame: .zero)
 
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.cornerRadius = 6
-        layer?.backgroundColor = isActive
-            ? NSColor.white.withAlphaComponent(0.16).cgColor
-            : NSColor.white.withAlphaComponent(0.05).cgColor
+        layer?.cornerRadius = 7
+        layer?.masksToBounds = true
         layer?.borderWidth = isActive ? 0.5 : 0
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
 
         let displayTitle = shortcutIndex <= 9 ? "\(shortcutIndex) · \(title)" : title
         titleLabel.stringValue = displayTitle
-        titleLabel.font = NSFont.systemFont(ofSize: 11.5, weight: isActive ? .medium : .regular)
+        titleLabel.font = NSFont.systemFont(ofSize: 11.5, weight: isActive ? .semibold : .regular)
         titleLabel.textColor = isActive
-            ? NSColor.labelColor
-            : NSColor.labelColor.withAlphaComponent(0.65)
+            ? NSColor.white.withAlphaComponent(0.95)
+            : NSColor.white.withAlphaComponent(0.65)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         addSubview(titleLabel)
 
+        accentBar.translatesAutoresizingMaskIntoConstraints = false
+        accentBar.wantsLayer = true
+        accentBar.layer?.cornerRadius = 1
+        accentBar.layer?.backgroundColor = accentColor.cgColor
+        accentBar.isHidden = !isActive
+        addSubview(accentBar)
+
         var constraints: [NSLayoutConstraint] = [
-            heightAnchor.constraint(equalToConstant: 24),
-            widthAnchor.constraint(lessThanOrEqualToConstant: 160),
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor)
+            heightAnchor.constraint(equalToConstant: 26),
+            widthAnchor.constraint(lessThanOrEqualToConstant: 170),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 9),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            accentBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            accentBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            accentBar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+            accentBar.heightAnchor.constraint(equalToConstant: 2)
         ]
 
-        if showClose {
+        if allowClose {
             closeButton.translatesAutoresizingMaskIntoConstraints = false
             closeButton.bezelStyle = .texturedRounded
             closeButton.isBordered = false
-            let symbolConfig = NSImage.SymbolConfiguration(pointSize: 9, weight: .semibold)
+            let symbolConfig = NSImage.SymbolConfiguration(pointSize: 9, weight: .bold)
             closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Tab")?
                 .withSymbolConfiguration(symbolConfig)
-            closeButton.contentTintColor = NSColor.labelColor.withAlphaComponent(isActive ? 0.75 : 0.45)
+            closeButton.contentTintColor = NSColor.white.withAlphaComponent(0.8)
+            closeButton.alphaValue = 0.0
             closeButton.target = self
             closeButton.action = #selector(handleClose)
             addSubview(closeButton)
@@ -543,16 +705,40 @@ private final class TabPillView: NSView {
             ])
         } else {
             constraints.append(
-                titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8)
+                titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -9)
             )
         }
 
         NSLayoutConstraint.activate(constraints)
+        updateHoverAppearance()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea {
+            removeTrackingArea(trackingArea)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -562,6 +748,21 @@ private final class TabPillView: NSView {
     @objc private func handleClose() {
         onClose()
     }
+
+    private func updateHoverAppearance() {
+        if isActive {
+            layer?.backgroundColor = NSColor.white.withAlphaComponent(isHovered ? 0.19 : 0.15).cgColor
+        } else {
+            layer?.backgroundColor = NSColor.white.withAlphaComponent(isHovered ? 0.11 : 0.05).cgColor
+        }
+
+        if allowClose {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.12
+                closeButton.animator().alphaValue = isHovered ? 1.0 : 0.0
+            }
+        }
+    }
 }
 
 // MARK: - EdgeResizeHandleView
@@ -569,7 +770,10 @@ private final class TabPillView: NSView {
 /// 4px inner-edge drag handle for smooth live resizing of the docked SideTerm panel.
 @MainActor
 private final class EdgeResizeHandleView: NSView {
-    var dockEdge: DockEdge = .right
+    var dockEdge: DockEdge = .left
+    var accentColor: NSColor = .controlAccentColor {
+        didSet { updateHighlight() }
+    }
     var onResizeBegan: (() -> Void)?
     var onLiveResize: ((CGFloat) -> Void)?
     var onResizeEnded: ((CGFloat) -> Void)?
@@ -635,18 +839,18 @@ private final class EdgeResizeHandleView: NSView {
         guard isDragging else { return }
         let screen = window?.screen ?? SidePanel.activeScreen()
         let visible = screen.visibleFrame
+        let margin = SidePanel.floatingMargin
         let mouseX = NSEvent.mouseLocation.x
 
         let rawWidth: CGFloat
         switch dockEdge {
         case .right:
-            rawWidth = visible.maxX - mouseX
+            rawWidth = (visible.maxX - margin) - mouseX
         case .left:
-            rawWidth = mouseX - visible.minX
+            rawWidth = mouseX - (visible.minX + margin)
         }
 
-        let maxAllowed = min(SideTermDefaults.maxPanelWidth, visible.width - 40)
-        let clamped = min(max(rawWidth, SideTermDefaults.minPanelWidth), maxAllowed)
+        let clamped = SidePanel.clampedWidth(rawWidth, for: screen)
         latestWidth = clamped
         onLiveResize?(clamped)
     }
@@ -663,7 +867,7 @@ private final class EdgeResizeHandleView: NSView {
 
     private func updateHighlight() {
         if isDragging {
-            layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.75).cgColor
+            layer?.backgroundColor = accentColor.withAlphaComponent(0.8).cgColor
         } else if isHovered {
             layer?.backgroundColor = NSColor.white.withAlphaComponent(0.28).cgColor
         } else {

@@ -182,12 +182,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let edge = SideTermDefaults.dockEdge
         let width = SideTermDefaults.panelWidth
         let isPinned = SideTermDefaults.isPinned
+        let theme = SideTermDefaults.themeID.theme
+        let fontFamily = SideTermDefaults.fontFamily
+        let fontSize = SideTermDefaults.fontSize
+        let cursorStyle = SideTermDefaults.cursorStyle
         let useVibrancy = SideTermDefaults.useVibrancy
         let opacity = SideTermDefaults.panelOpacity
 
         sidePanel = SidePanel(
             dockEdge: edge,
             width: width,
+            theme: theme,
             useVibrancy: useVibrancy,
             opacity: opacity
         )
@@ -195,6 +200,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         tabManager = TerminalTabManager(
             dockEdge: edge,
             isPinned: isPinned,
+            theme: theme,
+            fontFamily: fontFamily,
+            fontSize: fontSize,
+            cursorStyle: cursorStyle,
             useVibrancy: useVibrancy,
             opacity: opacity
         )
@@ -203,6 +212,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         tabManager.onPinToggle = { [weak self] in
             self?.togglePin()
+        }
+        tabManager.onOpenSettings = { [weak self] in
+            self?.openSettings()
         }
         tabManager.onResizeBegan = { [weak self] in
             self?.sidePanel.isResizing = true
@@ -329,6 +341,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let edge = SideTermDefaults.dockEdge
         let width = SideTermDefaults.panelWidth
         let isPinned = SideTermDefaults.isPinned
+        let theme = SideTermDefaults.themeID.theme
+        let fontFamily = SideTermDefaults.fontFamily
+        let fontSize = SideTermDefaults.fontSize
+        let cursorStyle = SideTermDefaults.cursorStyle
         let useVibrancy = SideTermDefaults.useVibrancy
         let opacity = SideTermDefaults.panelOpacity
         let hoverToPeek = SideTermDefaults.hoverToPeek
@@ -339,11 +355,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !sidePanel.isResizing {
             sidePanel.updatePreferredWidth(width)
         }
-        sidePanel.applyAppearance(useVibrancy: useVibrancy, opacity: opacity)
+        sidePanel.applyAppearance(theme: theme, useVibrancy: useVibrancy, opacity: opacity)
 
         tabManager.setDockEdge(edge)
         tabManager.setPinned(isPinned)
-        tabManager.applyAppearance(useVibrancy: useVibrancy, opacity: opacity)
+        tabManager.applyAppearance(
+            theme: theme,
+            fontFamily: fontFamily,
+            fontSize: fontSize,
+            cursorStyle: cursorStyle,
+            useVibrancy: useVibrancy,
+            opacity: opacity
+        )
 
         edgeHoverMonitor.dockEdge = edge
         edgeHoverMonitor.isEnabled = hoverToPeek
@@ -362,12 +385,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         syncPreferences()
     }
 
-    // MARK: - Key Equivalents (Cmd+T, Cmd+W, Cmd+1..9, Cmd+,)
+    // MARK: - Key Equivalents (Cmd+T, Cmd+W, Cmd+1..9, Cmd+/, Cmd+=/- /0, Cmd+,)
 
     private func handlePanelKeyEquivalent(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard modifiers == .command,
-              let chars = event.charactersIgnoringModifiers?.lowercased() else {
+        guard let chars = event.charactersIgnoringModifiers?.lowercased() else {
+            return false
+        }
+
+        // Allow Cmd++ (which includes Shift on US keyboards) as well as plain Cmd+=
+        if (modifiers == .command || modifiers == [.command, .shift]) && (chars == "+" || chars == "=") {
+            SideTermDefaults.fontSize = min(SideTermDefaults.fontSize + 1, SideTermDefaults.maxFontSize)
+            syncPreferences()
+            return true
+        }
+
+        guard modifiers == .command else {
             return false
         }
 
@@ -380,6 +413,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return true
         case ",":
             openSettings()
+            return true
+        case "-":
+            SideTermDefaults.fontSize = max(SideTermDefaults.fontSize - 1, SideTermDefaults.minFontSize)
+            syncPreferences()
+            return true
+        case "0":
+            SideTermDefaults.fontSize = SideTermDefaults.defaultFontSize
+            syncPreferences()
             return true
         case "1", "2", "3", "4", "5", "6", "7", "8", "9":
             if let number = Int(chars) {

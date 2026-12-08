@@ -1,15 +1,16 @@
 import AppKit
 import QuartzCore
 
-/// Borderless, floating `NSPanel` with frosted `NSVisualEffectView`, CoreAnimation slide-in/out transitions,
-/// active-monitor detection, and `visibleFrame` snapping so it never overlaps the macOS menu bar or Dock.
+/// Borderless, floating `NSPanel` with true frosted `NSVisualEffectView`, rounded corners,
+/// floating edge margin, CoreAnimation slide-in/out transitions, active-monitor detection,
+/// and `visibleFrame` snapping so it never overlaps the macOS menu bar or Dock.
 @MainActor
 final class SidePanel: NSPanel {
+    static let floatingMargin: CGFloat = 8.0
+    static let panelCornerRadius: CGFloat = 12.0
+
     private let visualEffectView = NSVisualEffectView()
     private let tintOverlayView = NSView()
-    private let innerEdgeBorder = NSView()
-    private var borderLeadingConstraint: NSLayoutConstraint?
-    private var borderTrailingConstraint: NSLayoutConstraint?
 
     private(set) var dockEdge: DockEdge
     private(set) var preferredWidth: CGFloat
@@ -21,7 +22,7 @@ final class SidePanel: NSPanel {
     var onKeyEquivalent: ((NSEvent) -> Bool)?
     var onResignKey: (() -> Void)?
 
-    init(dockEdge: DockEdge, width: CGFloat, useVibrancy: Bool, opacity: Double) {
+    init(dockEdge: DockEdge, width: CGFloat, theme: TerminalTheme, useVibrancy: Bool, opacity: Double) {
         self.dockEdge = dockEdge
         self.preferredWidth = min(max(width, SideTermDefaults.minPanelWidth), SideTermDefaults.maxPanelWidth)
 
@@ -42,7 +43,7 @@ final class SidePanel: NSPanel {
         self.dockedScreen = initialScreen
         configureWindowProperties()
         configureVisualBackdrop()
-        applyAppearance(useVibrancy: useVibrancy, opacity: opacity)
+        applyAppearance(theme: theme, useVibrancy: useVibrancy, opacity: opacity)
     }
 
     override var canBecomeKey: Bool { true }
@@ -64,7 +65,7 @@ final class SidePanel: NSPanel {
 
     func setMainContentView(_ view: NSView) {
         view.translatesAutoresizingMaskIntoConstraints = false
-        visualEffectView.addSubview(view, positioned: .below, relativeTo: innerEdgeBorder)
+        visualEffectView.addSubview(view)
         NSLayoutConstraint.activate([
             view.leadingAnchor.constraint(equalTo: visualEffectView.leadingAnchor),
             view.trailingAnchor.constraint(equalTo: visualEffectView.trailingAnchor),
@@ -73,26 +74,26 @@ final class SidePanel: NSPanel {
         ])
     }
 
-    func applyAppearance(useVibrancy: Bool, opacity: Double) {
+    func applyAppearance(theme: TerminalTheme, useVibrancy: Bool, opacity: Double) {
         let clampedOpacity = min(max(opacity, SideTermDefaults.minOpacity), SideTermDefaults.maxOpacity)
 
         if useVibrancy {
             visualEffectView.material = .hudWindow
             visualEffectView.blendingMode = .behindWindow
             visualEffectView.state = .active
-            // Dark tint over darkAqua HUD vibrancy keeps terminal text high-contrast even over bright windows.
-            let tintAlpha = CGFloat(max(0.32, (clampedOpacity - 0.35) * 0.9))
-            tintOverlayView.layer?.backgroundColor = NSColor(calibratedRed: 0.05, green: 0.06, blue: 0.08, alpha: tintAlpha).cgColor
+            // Lighter theme-tinted glass overlay so wallpaper and windows visibly blur through
+            // while keeping terminal glyphs sharp and high-contrast.
+            let tintAlpha = CGFloat(min(max((clampedOpacity - 0.15) * 0.68, 0.14), 0.72))
+            tintOverlayView.layer?.backgroundColor = theme.background.withAlphaComponent(tintAlpha).cgColor
         } else {
             visualEffectView.state = .inactive
-            tintOverlayView.layer?.backgroundColor = NSColor(calibratedRed: 0.09, green: 0.10, blue: 0.12, alpha: CGFloat(clampedOpacity)).cgColor
+            tintOverlayView.layer?.backgroundColor = theme.background.withAlphaComponent(CGFloat(clampedOpacity)).cgColor
         }
     }
 
     func updateEdge(_ newEdge: DockEdge) {
         guard dockEdge != newEdge else { return }
         dockEdge = newEdge
-        updateInnerBorderConstraints()
         snapToCurrentScreen()
     }
 
@@ -205,40 +206,53 @@ final class SidePanel: NSPanel {
     }
 
     static func clampedWidth(_ width: CGFloat, for screen: NSScreen) -> CGFloat {
-        let maxForScreen = max(SideTermDefaults.minPanelWidth, screen.visibleFrame.width - 40)
+        let maxForScreen = max(SideTermDefaults.minPanelWidth, screen.visibleFrame.width - 40 - floatingMargin)
         return min(max(width, SideTermDefaults.minPanelWidth), min(SideTermDefaults.maxPanelWidth, maxForScreen))
     }
 
-    /// Snapped on-screen frame strictly within `screen.visibleFrame` (never overlaps menu bar or Dock).
+    /// Floating rounded frame strictly inside `screen.visibleFrame` with an 8pt outer margin
+    /// so it never overlaps the macOS menu bar or Dock.
     static func onScreenFrame(for screen: NSScreen, edge: DockEdge, width: CGFloat) -> NSRect {
         let visible = screen.visibleFrame
         let clamped = clampedWidth(width, for: screen)
+        let margin = floatingMargin
 
         let originX: CGFloat
         switch edge {
         case .right:
-            originX = visible.maxX - clamped
+            originX = visible.maxX - clamped - margin
         case .left:
-            originX = visible.minX
+            originX = visible.minX + margin
         }
 
-        return NSRect(x: originX, y: visible.minY, width: clamped, height: visible.height)
+        return NSRect(
+            x: originX,
+            y: visible.minY + margin,
+            width: clamped,
+            height: max(200, visible.height - (margin * 2))
+        )
     }
 
     /// Off-screen starting/ending frame tucked just outside the docked edge of `screen.visibleFrame`.
     static func offScreenFrame(for screen: NSScreen, edge: DockEdge, width: CGFloat) -> NSRect {
         let visible = screen.visibleFrame
         let clamped = clampedWidth(width, for: screen)
+        let margin = floatingMargin
 
         let originX: CGFloat
         switch edge {
         case .right:
-            originX = visible.maxX
+            originX = visible.maxX + margin
         case .left:
-            originX = visible.minX - clamped
+            originX = visible.minX - clamped - margin
         }
 
-        return NSRect(x: originX, y: visible.minY, width: clamped, height: visible.height)
+        return NSRect(
+            x: originX,
+            y: visible.minY + margin,
+            width: clamped,
+            height: max(200, visible.height - (margin * 2))
+        )
     }
 
     // MARK: - Private Setup
@@ -261,46 +275,26 @@ final class SidePanel: NSPanel {
         visualEffectView.blendingMode = .behindWindow
         visualEffectView.state = .active
         visualEffectView.wantsLayer = true
+        visualEffectView.layer?.cornerRadius = SidePanel.panelCornerRadius
+        visualEffectView.layer?.masksToBounds = true
+        visualEffectView.layer?.borderWidth = 1.0
+        visualEffectView.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
         visualEffectView.translatesAutoresizingMaskIntoConstraints = true
         visualEffectView.autoresizingMask = [.width, .height]
 
         tintOverlayView.translatesAutoresizingMaskIntoConstraints = false
         tintOverlayView.wantsLayer = true
 
-        innerEdgeBorder.translatesAutoresizingMaskIntoConstraints = false
-        innerEdgeBorder.wantsLayer = true
-        innerEdgeBorder.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
-
         visualEffectView.addSubview(tintOverlayView)
-        visualEffectView.addSubview(innerEdgeBorder)
 
         NSLayoutConstraint.activate([
             tintOverlayView.leadingAnchor.constraint(equalTo: visualEffectView.leadingAnchor),
             tintOverlayView.trailingAnchor.constraint(equalTo: visualEffectView.trailingAnchor),
             tintOverlayView.topAnchor.constraint(equalTo: visualEffectView.topAnchor),
-            tintOverlayView.bottomAnchor.constraint(equalTo: visualEffectView.bottomAnchor),
-
-            innerEdgeBorder.topAnchor.constraint(equalTo: visualEffectView.topAnchor),
-            innerEdgeBorder.bottomAnchor.constraint(equalTo: visualEffectView.bottomAnchor),
-            innerEdgeBorder.widthAnchor.constraint(equalToConstant: 1)
+            tintOverlayView.bottomAnchor.constraint(equalTo: visualEffectView.bottomAnchor)
         ])
 
-        updateInnerBorderConstraints()
         contentView = visualEffectView
-    }
-
-    private func updateInnerBorderConstraints() {
-        borderLeadingConstraint?.isActive = false
-        borderTrailingConstraint?.isActive = false
-
-        switch dockEdge {
-        case .right:
-            borderLeadingConstraint = innerEdgeBorder.leadingAnchor.constraint(equalTo: visualEffectView.leadingAnchor)
-            borderLeadingConstraint?.isActive = true
-        case .left:
-            borderTrailingConstraint = innerEdgeBorder.trailingAnchor.constraint(equalTo: visualEffectView.trailingAnchor)
-            borderTrailingConstraint?.isActive = true
-        }
     }
 
     private func activateApplication() {
