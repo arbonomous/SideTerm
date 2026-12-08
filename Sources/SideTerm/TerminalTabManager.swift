@@ -81,7 +81,7 @@ final class TerminalTabManager: NSObject {
         super.init()
         setupViewHierarchy()
         resizeHandle.accentColor = theme.accent
-        updatePinButtonAppearance()
+        updateChromeContrast()
         updateEdgeConstraints()
     }
 
@@ -117,17 +117,19 @@ final class TerminalTabManager: NSObject {
         self.panelOpacity = opacity
 
         resizeHandle.accentColor = theme.accent
-        updatePinButtonAppearance()
+        updateChromeContrast()
 
         let font = resolvedTerminalFont()
         let bgColor = terminalBackgroundColor()
-        let palette = theme.swiftTermPalette
+        let fgColor = terminalForegroundColor()
+        let caret = terminalCursorColor()
+        let palette = terminalAnsiPalette()
 
         for tab in tabs {
             tab.terminalView.font = font
-            tab.terminalView.nativeForegroundColor = theme.foreground
+            tab.terminalView.nativeForegroundColor = fgColor
             tab.terminalView.nativeBackgroundColor = bgColor
-            tab.terminalView.caretColor = theme.cursor
+            tab.terminalView.caretColor = caret
             tab.terminalView.installColors(palette)
             tab.terminalView.setCursorStyle(cursorStyle.swiftTermStyle)
             tab.terminalView.needsDisplay = true
@@ -151,10 +153,10 @@ final class TerminalTabManager: NSObject {
         terminalView.font = resolvedTerminalFont()
         terminalView.optionAsMetaKey = true
         terminalView.scrollerStyle = .overlay
-        terminalView.nativeForegroundColor = currentTheme.foreground
+        terminalView.nativeForegroundColor = terminalForegroundColor()
         terminalView.nativeBackgroundColor = terminalBackgroundColor()
-        terminalView.caretColor = currentTheme.cursor
-        terminalView.installColors(currentTheme.swiftTermPalette)
+        terminalView.caretColor = terminalCursorColor()
+        terminalView.installColors(terminalAnsiPalette())
         terminalView.setCursorStyle(currentCursorStyle.swiftTermStyle)
         terminalView.processDelegate = self
 
@@ -397,12 +399,37 @@ final class TerminalTabManager: NSObject {
         containerView.needsLayout = true
     }
 
+    private func updateChromeContrast() {
+        let isLight = currentBackgroundColor.isLightColor
+        let iconTint = isLight
+            ? NSColor.black.withAlphaComponent(0.75)
+            : NSColor.white.withAlphaComponent(0.85)
+
+        headerSeparator.layer?.backgroundColor = isLight
+            ? NSColor.black.withAlphaComponent(0.10).cgColor
+            : NSColor.white.withAlphaComponent(0.10).cgColor
+
+        newTabButton.isLightBackground = isLight
+        newTabButton.setSymbol("plus", accessibilityDescription: "New Tab", tintColor: iconTint)
+
+        settingsButton.isLightBackground = isLight
+        settingsButton.setSymbol("gearshape", accessibilityDescription: "Settings", tintColor: iconTint)
+
+        pinButton.isLightBackground = isLight
+        updatePinButtonAppearance()
+    }
+
     private func updatePinButtonAppearance() {
+        let isLight = currentBackgroundColor.isLightColor
         let symbol = isPinned ? "pin.fill" : "pin"
+        let defaultTint = isLight
+            ? NSColor.black.withAlphaComponent(0.75)
+            : NSColor.white.withAlphaComponent(0.85)
+        let activeTint = isLight ? NSColor.controlAccentColor : currentTheme.accent
         pinButton.setSymbol(
             symbol,
             accessibilityDescription: isPinned ? "Unpin Panel" : "Pin Panel",
-            tintColor: isPinned ? currentTheme.accent : NSColor.white.withAlphaComponent(0.85)
+            tintColor: isPinned ? activeTint : defaultTint
         )
         pinButton.toolTip = isPinned ? "Unpin Panel (enable auto-hide)" : "Pin Panel (keep open on focus loss)"
     }
@@ -413,13 +440,17 @@ final class TerminalTabManager: NSObject {
             view.removeFromSuperview()
         }
 
+        let isLight = currentBackgroundColor.isLightColor
+        let pillAccent = isLight ? NSColor.controlAccentColor : currentTheme.accent
+
         for (index, tab) in tabs.enumerated() {
             let pill = TabPillView(
                 title: tab.title,
                 shortcutIndex: index + 1,
                 isActive: tab.id == activeTabID,
                 allowClose: tabs.count > 1,
-                accentColor: currentTheme.accent,
+                isLightBackground: isLight,
+                accentColor: pillAccent,
                 onSelect: { [weak self] in
                     self?.selectTab(id: tab.id)
                 },
@@ -473,6 +504,27 @@ final class TerminalTabManager: NSObject {
             return .clear
         }
         return currentBackgroundColor.withAlphaComponent(CGFloat(panelOpacity))
+    }
+
+    private func terminalForegroundColor() -> NSColor {
+        if currentBackgroundColor.isLightColor {
+            return TerminalTheme.nsColor(hex: 0x1A1D24)
+        }
+        return currentTheme.foreground
+    }
+
+    private func terminalCursorColor() -> NSColor {
+        if currentBackgroundColor.isLightColor {
+            return TerminalTheme.nsColor(hex: 0x1D4ED8)
+        }
+        return currentTheme.cursor
+    }
+
+    private func terminalAnsiPalette() -> [SwiftTerm.Color] {
+        if currentBackgroundColor.isLightColor {
+            return TerminalTheme.lightBackgroundPalette
+        }
+        return currentTheme.swiftTermPalette
     }
 }
 
@@ -528,11 +580,14 @@ extension TerminalTabManager: LocalProcessTerminalViewDelegate {
 
 // MARK: - HeaderIconButton
 
-/// Crisp bright SF Symbol header button with a subtle rounded hover highlight pill.
+/// Crisp SF Symbol header button with a subtle rounded hover highlight pill.
 @MainActor
 private final class HeaderIconButton: NSView {
     private let imageView = NSImageView()
     private var trackingArea: NSTrackingArea?
+    var isLightBackground: Bool = false {
+        didSet { updateBackground() }
+    }
     private var isHovered = false {
         didSet { updateBackground() }
     }
@@ -600,7 +655,10 @@ private final class HeaderIconButton: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        layer?.backgroundColor = NSColor.white.withAlphaComponent(0.20).cgColor
+        let pressedColor = isLightBackground
+            ? NSColor.black.withAlphaComponent(0.14)
+            : NSColor.white.withAlphaComponent(0.20)
+        layer?.backgroundColor = pressedColor.cgColor
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -612,9 +670,10 @@ private final class HeaderIconButton: NSView {
     }
 
     private func updateBackground() {
-        layer?.backgroundColor = isHovered
-            ? NSColor.white.withAlphaComponent(0.13).cgColor
-            : NSColor.clear.cgColor
+        let hoverColor = isLightBackground
+            ? NSColor.black.withAlphaComponent(0.08)
+            : NSColor.white.withAlphaComponent(0.13)
+        layer?.backgroundColor = isHovered ? hoverColor.cgColor : NSColor.clear.cgColor
     }
 }
 
@@ -630,6 +689,7 @@ private final class TabPillView: NSView {
 
     private let isActive: Bool
     private let allowClose: Bool
+    private let isLightBackground: Bool
     private let onSelect: () -> Void
     private let onClose: () -> Void
     private var isHovered = false {
@@ -641,12 +701,14 @@ private final class TabPillView: NSView {
         shortcutIndex: Int,
         isActive: Bool,
         allowClose: Bool,
+        isLightBackground: Bool,
         accentColor: NSColor,
         onSelect: @escaping () -> Void,
         onClose: @escaping () -> Void
     ) {
         self.isActive = isActive
         self.allowClose = allowClose
+        self.isLightBackground = isLightBackground
         self.onSelect = onSelect
         self.onClose = onClose
         super.init(frame: .zero)
@@ -656,14 +718,22 @@ private final class TabPillView: NSView {
         layer?.cornerRadius = 7
         layer?.masksToBounds = true
         layer?.borderWidth = isActive ? 0.5 : 0
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        layer?.borderColor = isLightBackground
+            ? NSColor.black.withAlphaComponent(0.14).cgColor
+            : NSColor.white.withAlphaComponent(0.18).cgColor
 
         let displayTitle = shortcutIndex <= 9 ? "\(shortcutIndex) · \(title)" : title
         titleLabel.stringValue = displayTitle
         titleLabel.font = NSFont.systemFont(ofSize: 11.5, weight: isActive ? .semibold : .regular)
-        titleLabel.textColor = isActive
-            ? NSColor.white.withAlphaComponent(0.95)
-            : NSColor.white.withAlphaComponent(0.65)
+        if isLightBackground {
+            titleLabel.textColor = isActive
+                ? NSColor.black.withAlphaComponent(0.90)
+                : NSColor.black.withAlphaComponent(0.60)
+        } else {
+            titleLabel.textColor = isActive
+                ? NSColor.white.withAlphaComponent(0.95)
+                : NSColor.white.withAlphaComponent(0.65)
+        }
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -695,7 +765,9 @@ private final class TabPillView: NSView {
             let symbolConfig = NSImage.SymbolConfiguration(pointSize: 9, weight: .bold)
             closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Tab")?
                 .withSymbolConfiguration(symbolConfig)
-            closeButton.contentTintColor = NSColor.white.withAlphaComponent(0.8)
+            closeButton.contentTintColor = isLightBackground
+                ? NSColor.black.withAlphaComponent(0.70)
+                : NSColor.white.withAlphaComponent(0.80)
             closeButton.alphaValue = 0.0
             closeButton.target = self
             closeButton.action = #selector(handleClose)
@@ -755,10 +827,18 @@ private final class TabPillView: NSView {
     }
 
     private func updateHoverAppearance() {
-        if isActive {
-            layer?.backgroundColor = NSColor.white.withAlphaComponent(isHovered ? 0.19 : 0.15).cgColor
+        if isLightBackground {
+            if isActive {
+                layer?.backgroundColor = NSColor.black.withAlphaComponent(isHovered ? 0.12 : 0.09).cgColor
+            } else {
+                layer?.backgroundColor = NSColor.black.withAlphaComponent(isHovered ? 0.07 : 0.03).cgColor
+            }
         } else {
-            layer?.backgroundColor = NSColor.white.withAlphaComponent(isHovered ? 0.11 : 0.05).cgColor
+            if isActive {
+                layer?.backgroundColor = NSColor.white.withAlphaComponent(isHovered ? 0.19 : 0.15).cgColor
+            } else {
+                layer?.backgroundColor = NSColor.white.withAlphaComponent(isHovered ? 0.11 : 0.05).cgColor
+            }
         }
 
         if allowClose {

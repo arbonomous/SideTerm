@@ -135,6 +135,31 @@ struct TerminalTheme {
         return SwiftTerm.Color(red: r, green: g, blue: b)
     }
 
+    /// High-contrast ANSI palette used automatically when the user picks a light background color
+    /// (white, sky blue, mint, warm cream, etc.) so terminal syntax colors stay crisp and readable.
+    static let lightBackgroundAnsiHexes: [UInt32] = [
+        0x1E222A, 0xC81E4B, 0x157A3E, 0xA66300, 0x1D5FD6, 0x7B2CBF, 0x0A7E8C, 0x4A5568,
+        0x3B4252, 0xE11D48, 0x15803D, 0xB45309, 0x2563EB, 0x9333EA, 0x0E7490, 0x111827
+    ]
+
+    static var lightBackgroundPalette: [SwiftTerm.Color] {
+        lightBackgroundAnsiHexes.map { swiftTermColor(hex: $0) }
+    }
+}
+
+extension NSColor {
+    /// Returns `true` when the color's perceived sRGB luminance is light enough to require dark ink/text.
+    var isLightColor: Bool {
+        guard let srgb = usingColorSpace(.sRGB) else { return false }
+        let luminance = (0.299 * srgb.redComponent)
+            + (0.587 * srgb.greenComponent)
+            + (0.114 * srgb.blueComponent)
+        return luminance > 0.56
+    }
+}
+
+extension TerminalTheme {
+
     // MARK: - Vibrant Original Palettes
 
     static let synthwave84 = TerminalTheme(

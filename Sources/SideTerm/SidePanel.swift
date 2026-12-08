@@ -83,22 +83,29 @@ final class SidePanel: NSPanel {
 
     func applyAppearance(theme: TerminalTheme, backgroundColor: NSColor, useVibrancy: Bool, opacity: Double) {
         let clampedOpacity = min(max(opacity, SideTermDefaults.minOpacity), SideTermDefaults.maxOpacity)
+        let isLightBg = backgroundColor.isLightColor
+
+        appearance = NSAppearance(named: isLightBg ? .aqua : .darkAqua)
 
         if useVibrancy {
             visualEffectView.material = .hudWindow
             visualEffectView.blendingMode = .behindWindow
             visualEffectView.state = .active
             // Tinted frosted glass overlay using the selected theme or custom background color.
-            let tintAlpha = CGFloat(min(max((clampedOpacity - 0.10) * 0.78, 0.22), 0.82))
+            let tintAlpha = CGFloat(min(max((clampedOpacity - 0.08) * 0.82, 0.25), 0.88))
             tintOverlayView.layer?.backgroundColor = backgroundColor.withAlphaComponent(tintAlpha).cgColor
         } else {
             visualEffectView.state = .inactive
             tintOverlayView.layer?.backgroundColor = backgroundColor.withAlphaComponent(CGFloat(clampedOpacity)).cgColor
         }
 
-        visualEffectView.layer?.borderColor = theme.isVibrant
-            ? theme.accent.withAlphaComponent(0.35).cgColor
-            : NSColor.white.withAlphaComponent(0.15).cgColor
+        if isLightBg {
+            visualEffectView.layer?.borderColor = NSColor.black.withAlphaComponent(0.14).cgColor
+        } else {
+            visualEffectView.layer?.borderColor = theme.isVibrant
+                ? theme.accent.withAlphaComponent(0.35).cgColor
+                : NSColor.white.withAlphaComponent(0.15).cgColor
+        }
     }
 
     func updateEdge(_ newEdge: DockEdge) {

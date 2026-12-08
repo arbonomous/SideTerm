@@ -254,13 +254,15 @@ struct SettingsView: View {
 
     private let fontFamilies = SideTermDefaults.availableFontFamilies
     private let quickBackgroundSwatches: [(name: String, hex: String)] = [
-        ("Indigo", "#1D1645"),
-        ("Emerald", "#0B2922"),
-        ("Crimson", "#321120"),
-        ("Ocean", "#0A233A"),
-        ("Plum", "#2B1438"),
-        ("Espresso", "#291D16"),
-        ("Slate", "#1B263B")
+        ("White", "#F5F7FA"),
+        ("Warm Cream", "#FDF6E3"),
+        ("Sky Blue", "#D6ECFF"),
+        ("Mint Green", "#D4F7E6"),
+        ("Soft Rose", "#FFE0E6"),
+        ("Coral Red", "#D93848"),
+        ("Royal Blue", "#1D4ED8"),
+        ("Emerald Green", "#0F766E"),
+        ("Deep Indigo", "#1D1645")
     ]
 
     private var dockEdgeBinding: Binding<DockEdge> {
