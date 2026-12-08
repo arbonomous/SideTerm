@@ -37,6 +37,8 @@ enum SideTermDefaults {
     static let fontFamilyKey = "sideTerm.fontFamily"
     static let fontSizeKey = "sideTerm.fontSize"
     static let cursorStyleKey = "sideTerm.cursorStyle"
+    static let useCustomBackgroundKey = "sideTerm.useCustomBackground"
+    static let customBackgroundHexKey = "sideTerm.customBackgroundHex"
 
     static let minPanelWidth: CGFloat = 300
     static let maxPanelWidth: CGFloat = 900
@@ -48,6 +50,7 @@ enum SideTermDefaults {
     static let maxFontSize: Double = 24
     static let defaultFontSize: Double = 13
     static let defaultFontFamily: String = "SF Mono"
+    static let defaultCustomBackgroundHex: String = "#1B1538"
 
     static let candidateFontFamilies: [String] = [
         "SF Mono",
@@ -81,7 +84,9 @@ enum SideTermDefaults {
             themeIDKey: TerminalThemeID.ghosttyDark.rawValue,
             fontFamilyKey: defaultFontFamily,
             fontSizeKey: defaultFontSize,
-            cursorStyleKey: TerminalCursorStyle.blinkBlock.rawValue
+            cursorStyleKey: TerminalCursorStyle.blinkBlock.rawValue,
+            useCustomBackgroundKey: false,
+            customBackgroundHexKey: defaultCustomBackgroundHex
         ])
     }
 
@@ -189,6 +194,47 @@ enum SideTermDefaults {
             UserDefaults.standard.set(newValue.rawValue, forKey: cursorStyleKey)
         }
     }
+
+    static var useCustomBackground: Bool {
+        get { UserDefaults.standard.bool(forKey: useCustomBackgroundKey) }
+        set { UserDefaults.standard.set(newValue, forKey: useCustomBackgroundKey) }
+    }
+
+    static var customBackgroundHex: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: customBackgroundHexKey)
+            return (stored?.isEmpty == false) ? stored! : defaultCustomBackgroundHex
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: customBackgroundHexKey)
+        }
+    }
+
+    static var effectiveBackgroundColor: NSColor {
+        if useCustomBackground {
+            return colorFromHex(customBackgroundHex)
+        }
+        return themeID.theme.background
+    }
+
+    static func colorFromHex(_ hex: String) -> NSColor {
+        let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "#", with: "")
+        guard cleaned.count == 6, let value = UInt32(cleaned, radix: 16) else {
+            return TerminalTheme.nsColor(hex: 0x1B1538)
+        }
+        return TerminalTheme.nsColor(hex: value)
+    }
+
+    static func hexFromColor(_ color: NSColor) -> String {
+        guard let srgb = color.usingColorSpace(.sRGB) else {
+            return defaultCustomBackgroundHex
+        }
+        let r = Int(round(min(max(srgb.redComponent, 0), 1) * 255))
+        let g = Int(round(min(max(srgb.greenComponent, 0), 1) * 255))
+        let b = Int(round(min(max(srgb.blueComponent, 0), 1) * 255))
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
 }
 
 /// Native macOS Settings window content backed by `@AppStorage`.
@@ -203,8 +249,19 @@ struct SettingsView: View {
     @AppStorage(SideTermDefaults.fontFamilyKey) private var fontFamily: String = SideTermDefaults.defaultFontFamily
     @AppStorage(SideTermDefaults.fontSizeKey) private var fontSize: Double = SideTermDefaults.defaultFontSize
     @AppStorage(SideTermDefaults.cursorStyleKey) private var cursorStyleRaw: String = TerminalCursorStyle.blinkBlock.rawValue
+    @AppStorage(SideTermDefaults.useCustomBackgroundKey) private var useCustomBackground: Bool = false
+    @AppStorage(SideTermDefaults.customBackgroundHexKey) private var customBackgroundHex: String = SideTermDefaults.defaultCustomBackgroundHex
 
     private let fontFamilies = SideTermDefaults.availableFontFamilies
+    private let quickBackgroundSwatches: [(name: String, hex: String)] = [
+        ("Indigo", "#1D1645"),
+        ("Emerald", "#0B2922"),
+        ("Crimson", "#321120"),
+        ("Ocean", "#0A233A"),
+        ("Plum", "#2B1438"),
+        ("Espresso", "#291D16"),
+        ("Slate", "#1B263B")
+    ]
 
     private var dockEdgeBinding: Binding<DockEdge> {
         Binding(
@@ -221,6 +278,16 @@ struct SettingsView: View {
         Binding(
             get: { TerminalCursorStyle(rawValue: cursorStyleRaw) ?? .blinkBlock },
             set: { cursorStyleRaw = $0.rawValue }
+        )
+    }
+
+    private var customBackgroundColorBinding: Binding<Color> {
+        Binding(
+            get: { Color(nsColor: SideTermDefaults.colorFromHex(customBackgroundHex)) },
+            set: { newColor in
+                customBackgroundHex = SideTermDefaults.hexFromColor(NSColor(newColor))
+                useCustomBackground = true
+            }
         )
     }
 
@@ -242,9 +309,9 @@ struct SettingsView: View {
                     KeyboardShortcuts.Recorder("Toggle SideTerm:", name: .toggleSideTerm)
                 }
 
-                Section("Color Themes — Vibrant") {
+                Section("Color Themes") {
                     LazyVGrid(columns: themeColumns, spacing: 10) {
-                        ForEach(TerminalThemeID.vibrantThemes) { id in
+                        ForEach(TerminalThemeID.allCases) { id in
                             ThemeCardButton(
                                 themeID: id,
                                 isSelected: selectedThemeID == id,
@@ -253,19 +320,42 @@ struct SettingsView: View {
                         }
                     }
                     .padding(.vertical, 4)
-                }
 
-                Section("Color Themes — Classic") {
-                    LazyVGrid(columns: themeColumns, spacing: 10) {
-                        ForEach(TerminalThemeID.classicThemes) { id in
-                            ThemeCardButton(
-                                themeID: id,
-                                isSelected: selectedThemeID == id,
-                                action: { themeIDRaw = id.rawValue }
-                            )
+                    Toggle("Custom Background Color", isOn: $useCustomBackground)
+
+                    HStack(spacing: 10) {
+                        ColorPicker(
+                            "Background Color",
+                            selection: customBackgroundColorBinding,
+                            supportsOpacity: false
+                        )
+
+                        Spacer()
+
+                        HStack(spacing: 6) {
+                            ForEach(quickBackgroundSwatches, id: \.hex) { swatch in
+                                Button {
+                                    customBackgroundHex = swatch.hex
+                                    useCustomBackground = true
+                                } label: {
+                                    Circle()
+                                        .fill(Color(nsColor: SideTermDefaults.colorFromHex(swatch.hex)))
+                                        .frame(width: 18, height: 18)
+                                        .overlay(
+                                            Circle()
+                                                .stroke(
+                                                    useCustomBackground && customBackgroundHex.uppercased() == swatch.hex.uppercased()
+                                                        ? Color.accentColor
+                                                        : Color.white.opacity(0.35),
+                                                    lineWidth: useCustomBackground && customBackgroundHex.uppercased() == swatch.hex.uppercased() ? 2 : 1
+                                                )
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .help(swatch.name)
+                            }
                         }
                     }
-                    .padding(.vertical, 4)
                 }
 
                 Section("Typography & Cursor") {

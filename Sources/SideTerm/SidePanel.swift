@@ -22,7 +22,14 @@ final class SidePanel: NSPanel {
     var onKeyEquivalent: ((NSEvent) -> Bool)?
     var onResignKey: (() -> Void)?
 
-    init(dockEdge: DockEdge, width: CGFloat, theme: TerminalTheme, useVibrancy: Bool, opacity: Double) {
+    init(
+        dockEdge: DockEdge,
+        width: CGFloat,
+        theme: TerminalTheme,
+        backgroundColor: NSColor,
+        useVibrancy: Bool,
+        opacity: Double
+    ) {
         self.dockEdge = dockEdge
         self.preferredWidth = min(max(width, SideTermDefaults.minPanelWidth), SideTermDefaults.maxPanelWidth)
 
@@ -43,7 +50,7 @@ final class SidePanel: NSPanel {
         self.dockedScreen = initialScreen
         configureWindowProperties()
         configureVisualBackdrop()
-        applyAppearance(theme: theme, useVibrancy: useVibrancy, opacity: opacity)
+        applyAppearance(theme: theme, backgroundColor: backgroundColor, useVibrancy: useVibrancy, opacity: opacity)
     }
 
     override var canBecomeKey: Bool { true }
@@ -74,20 +81,19 @@ final class SidePanel: NSPanel {
         ])
     }
 
-    func applyAppearance(theme: TerminalTheme, useVibrancy: Bool, opacity: Double) {
+    func applyAppearance(theme: TerminalTheme, backgroundColor: NSColor, useVibrancy: Bool, opacity: Double) {
         let clampedOpacity = min(max(opacity, SideTermDefaults.minOpacity), SideTermDefaults.maxOpacity)
 
         if useVibrancy {
             visualEffectView.material = .hudWindow
             visualEffectView.blendingMode = .behindWindow
             visualEffectView.state = .active
-            // Lighter theme-tinted glass overlay so wallpaper and windows visibly blur through
-            // while keeping terminal glyphs sharp and high-contrast.
-            let tintAlpha = CGFloat(min(max((clampedOpacity - 0.15) * 0.68, 0.14), 0.72))
-            tintOverlayView.layer?.backgroundColor = theme.background.withAlphaComponent(tintAlpha).cgColor
+            // Tinted frosted glass overlay using the selected theme or custom background color.
+            let tintAlpha = CGFloat(min(max((clampedOpacity - 0.10) * 0.78, 0.22), 0.82))
+            tintOverlayView.layer?.backgroundColor = backgroundColor.withAlphaComponent(tintAlpha).cgColor
         } else {
             visualEffectView.state = .inactive
-            tintOverlayView.layer?.backgroundColor = theme.background.withAlphaComponent(CGFloat(clampedOpacity)).cgColor
+            tintOverlayView.layer?.backgroundColor = backgroundColor.withAlphaComponent(CGFloat(clampedOpacity)).cgColor
         }
 
         visualEffectView.layer?.borderColor = theme.isVibrant

@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.regular)
         withExtendedLifetime(delegate) {
             app.run()
         }
@@ -44,12 +44,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         SideTermDefaults.registerDefaults()
 
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
+           let icon = NSImage(contentsOf: url) {
+            NSApp.applicationIconImage = icon
+        }
+
         setupMainMenu()
         setupStatusBarItem()
         setupPanelAndTerminal()
         setupEdgeHoverMonitor()
         setupGlobalShortcut()
         setupObservers()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !sidePanel.isShown {
+            showPanel(on: nil)
+        } else {
+            sidePanel.makeKeyAndOrderFront(nil)
+            tabManager.focusActiveTerminal(in: sidePanel)
+        }
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -213,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let width = SideTermDefaults.panelWidth
         let isPinned = SideTermDefaults.isPinned
         let theme = SideTermDefaults.themeID.theme
+        let backgroundColor = SideTermDefaults.effectiveBackgroundColor
         let fontFamily = SideTermDefaults.fontFamily
         let fontSize = SideTermDefaults.fontSize
         let cursorStyle = SideTermDefaults.cursorStyle
@@ -223,6 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             dockEdge: edge,
             width: width,
             theme: theme,
+            backgroundColor: backgroundColor,
             useVibrancy: useVibrancy,
             opacity: opacity
         )
@@ -231,6 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             dockEdge: edge,
             isPinned: isPinned,
             theme: theme,
+            backgroundColor: backgroundColor,
             fontFamily: fontFamily,
             fontSize: fontSize,
             cursorStyle: cursorStyle,
@@ -372,6 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let width = SideTermDefaults.panelWidth
         let isPinned = SideTermDefaults.isPinned
         let theme = SideTermDefaults.themeID.theme
+        let backgroundColor = SideTermDefaults.effectiveBackgroundColor
         let fontFamily = SideTermDefaults.fontFamily
         let fontSize = SideTermDefaults.fontSize
         let cursorStyle = SideTermDefaults.cursorStyle
@@ -385,12 +404,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !sidePanel.isResizing {
             sidePanel.updatePreferredWidth(width)
         }
-        sidePanel.applyAppearance(theme: theme, useVibrancy: useVibrancy, opacity: opacity)
+        sidePanel.applyAppearance(
+            theme: theme,
+            backgroundColor: backgroundColor,
+            useVibrancy: useVibrancy,
+            opacity: opacity
+        )
 
         tabManager.setDockEdge(edge)
         tabManager.setPinned(isPinned)
         tabManager.applyAppearance(
             theme: theme,
+            backgroundColor: backgroundColor,
             fontFamily: fontFamily,
             fontSize: fontSize,
             cursorStyle: cursorStyle,
@@ -404,6 +429,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateStatusBarIcon() {
         guard let button = statusItem.button else { return }
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
+           let appIcon = NSImage(contentsOf: url) {
+            let menuBarImage = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+                NSGraphicsContext.current?.imageInterpolation = .high
+                appIcon.draw(
+                    in: rect,
+                    from: NSRect(origin: .zero, size: appIcon.size),
+                    operation: .sourceOver,
+                    fraction: 1.0
+                )
+                return true
+            }
+            menuBarImage.isTemplate = false
+            button.image = menuBarImage
+            return
+        }
+
         let symbolName = SideTermDefaults.dockEdge.statusBarSymbolName
         let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "SideTerm")
         image?.isTemplate = true

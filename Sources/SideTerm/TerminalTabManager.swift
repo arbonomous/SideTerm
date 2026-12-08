@@ -39,6 +39,7 @@ final class TerminalTabManager: NSObject {
     private var dockEdge: DockEdge = .left
     private var isPinned: Bool = false
     private var currentTheme: TerminalTheme = .ghosttyDark
+    private var currentBackgroundColor: NSColor = TerminalTheme.ghosttyDark.background
     private var currentFontFamily: String = SideTermDefaults.defaultFontFamily
     private var currentFontSize: Double = SideTermDefaults.defaultFontSize
     private var currentCursorStyle: TerminalCursorStyle = .blinkBlock
@@ -61,6 +62,7 @@ final class TerminalTabManager: NSObject {
         dockEdge: DockEdge,
         isPinned: Bool,
         theme: TerminalTheme,
+        backgroundColor: NSColor,
         fontFamily: String,
         fontSize: Double,
         cursorStyle: TerminalCursorStyle,
@@ -70,6 +72,7 @@ final class TerminalTabManager: NSObject {
         self.dockEdge = dockEdge
         self.isPinned = isPinned
         self.currentTheme = theme
+        self.currentBackgroundColor = backgroundColor
         self.currentFontFamily = fontFamily
         self.currentFontSize = fontSize
         self.currentCursorStyle = cursorStyle
@@ -98,6 +101,7 @@ final class TerminalTabManager: NSObject {
 
     func applyAppearance(
         theme: TerminalTheme,
+        backgroundColor: NSColor,
         fontFamily: String,
         fontSize: Double,
         cursorStyle: TerminalCursorStyle,
@@ -105,6 +109,7 @@ final class TerminalTabManager: NSObject {
         opacity: Double
     ) {
         self.currentTheme = theme
+        self.currentBackgroundColor = backgroundColor
         self.currentFontFamily = fontFamily
         self.currentFontSize = fontSize
         self.currentCursorStyle = cursorStyle
@@ -467,7 +472,7 @@ final class TerminalTabManager: NSObject {
         if useVibrancy {
             return .clear
         }
-        return currentTheme.background.withAlphaComponent(CGFloat(panelOpacity))
+        return currentBackgroundColor.withAlphaComponent(CGFloat(panelOpacity))
     }
 }
 
