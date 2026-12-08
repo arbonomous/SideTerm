@@ -22,11 +22,6 @@ final class SideTermTerminalView: LocalProcessTerminalView {
         super.mouseDown(with: event)
     }
 
-    override func becomeFirstResponder() -> Bool {
-        onFocus?()
-        return super.becomeFirstResponder()
-    }
-
     // MARK: - Drag & Drop (Finder files/folders -> shell-escaped paths)
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
