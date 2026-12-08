@@ -56,6 +56,29 @@ chmod +x "${MACOS_DIR}/${APP_NAME}"
 cp "${SCRIPT_DIR}/Info.plist" "${CONTENTS_DIR}/Info.plist"
 printf 'APPL????' > "${CONTENTS_DIR}/PkgInfo"
 
+# Bundle AppIcon.png (used in Settings header) and compile multi-resolution AppIcon.icns for macOS Finder/Spotlight.
+ICON_SRC="${SCRIPT_DIR}/Assets/AppIcon.png"
+if [[ -f "$ICON_SRC" ]]; then
+    cp "$ICON_SRC" "${RESOURCES_DIR}/AppIcon.png"
+    if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+        ICONSET_DIR="${BUILD_DIR}/AppIcon.iconset"
+        rm -rf "$ICONSET_DIR"
+        mkdir -p "$ICONSET_DIR"
+        sips -z 16 16     "$ICON_SRC" --out "${ICONSET_DIR}/icon_16x16.png"      >/dev/null
+        sips -z 32 32     "$ICON_SRC" --out "${ICONSET_DIR}/icon_16x16@2x.png"   >/dev/null
+        sips -z 32 32     "$ICON_SRC" --out "${ICONSET_DIR}/icon_32x32.png"      >/dev/null
+        sips -z 64 64     "$ICON_SRC" --out "${ICONSET_DIR}/icon_32x32@2x.png"   >/dev/null
+        sips -z 128 128   "$ICON_SRC" --out "${ICONSET_DIR}/icon_128x128.png"    >/dev/null
+        sips -z 256 256   "$ICON_SRC" --out "${ICONSET_DIR}/icon_128x128@2x.png" >/dev/null
+        sips -z 256 256   "$ICON_SRC" --out "${ICONSET_DIR}/icon_256x256.png"    >/dev/null
+        sips -z 512 512   "$ICON_SRC" --out "${ICONSET_DIR}/icon_256x256@2x.png" >/dev/null
+        sips -z 512 512   "$ICON_SRC" --out "${ICONSET_DIR}/icon_512x512.png"    >/dev/null
+        cp "$ICON_SRC"                      "${ICONSET_DIR}/icon_512x512@2x.png"
+        iconutil -c icns "$ICONSET_DIR" -o "${RESOURCES_DIR}/AppIcon.icns"
+        rm -rf "$ICONSET_DIR"
+    fi
+fi
+
 # Copy SwiftPM resource bundles (e.g. KeyboardShortcuts_KeyboardShortcuts.bundle)
 # into both Contents/Resources and the bundle root so Bundle.module resolves reliably.
 shopt -s nullglob

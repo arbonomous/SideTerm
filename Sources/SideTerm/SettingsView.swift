@@ -213,11 +213,8 @@ struct SettingsView: View {
         )
     }
 
-    private var themeBinding: Binding<TerminalThemeID> {
-        Binding(
-            get: { TerminalThemeID(rawValue: themeIDRaw) ?? .ghosttyDark },
-            set: { themeIDRaw = $0.rawValue }
-        )
+    private var selectedThemeID: TerminalThemeID {
+        TerminalThemeID(rawValue: themeIDRaw) ?? .ghosttyDark
     }
 
     private var cursorStyleBinding: Binding<TerminalCursorStyle> {
@@ -227,116 +224,215 @@ struct SettingsView: View {
         )
     }
 
+    private let themeColumns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
+    ]
+
     var body: some View {
-        Form {
-            Section("Shortcut") {
-                KeyboardShortcuts.Recorder("Toggle SideTerm:", name: .toggleSideTerm)
-            }
+        VStack(spacing: 0) {
+            SettingsBrandHeader()
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+                .padding(.bottom, 8)
 
-            Section("Layout") {
-                Picker("Docked Edge", selection: dockEdgeBinding) {
-                    ForEach(DockEdge.allCases) { edge in
-                        Text(edge.displayName).tag(edge)
-                    }
+            Form {
+                Section("Shortcut") {
+                    KeyboardShortcuts.Recorder("Toggle SideTerm:", name: .toggleSideTerm)
                 }
-                .pickerStyle(.segmented)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Default Panel Width")
-                        Spacer()
-                        Text("\(Int(panelWidth.rounded())) px")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: $panelWidth,
-                        in: Double(SideTermDefaults.minPanelWidth)...Double(SideTermDefaults.maxPanelWidth),
-                        step: 10
-                    )
-                }
-            }
-
-            Section("Theme & Typography") {
-                Picker("Color Theme", selection: themeBinding) {
-                    ForEach(TerminalThemeID.allCases) { themeID in
-                        HStack(spacing: 8) {
-                            ThemeSwatchView(theme: themeID.theme)
-                            Text(themeID.displayName)
+                Section("Color Themes — Vibrant") {
+                    LazyVGrid(columns: themeColumns, spacing: 10) {
+                        ForEach(TerminalThemeID.vibrantThemes) { id in
+                            ThemeCardButton(
+                                themeID: id,
+                                isSelected: selectedThemeID == id,
+                                action: { themeIDRaw = id.rawValue }
+                            )
                         }
-                        .tag(themeID)
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section("Color Themes — Classic") {
+                    LazyVGrid(columns: themeColumns, spacing: 10) {
+                        ForEach(TerminalThemeID.classicThemes) { id in
+                            ThemeCardButton(
+                                themeID: id,
+                                isSelected: selectedThemeID == id,
+                                action: { themeIDRaw = id.rawValue }
+                            )
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section("Typography & Cursor") {
+                    Picker("Font Family", selection: $fontFamily) {
+                        ForEach(fontFamilies, id: \.self) { family in
+                            Text(family).tag(family)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Font Size")
+                            Spacer()
+                            Text("\(Int(fontSize.rounded())) pt")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(
+                            value: $fontSize,
+                            in: SideTermDefaults.minFontSize...SideTermDefaults.maxFontSize,
+                            step: 1
+                        )
+                    }
+
+                    Picker("Cursor Style", selection: cursorStyleBinding) {
+                        ForEach(TerminalCursorStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
                     }
                 }
 
-                Picker("Font Family", selection: $fontFamily) {
-                    ForEach(fontFamilies, id: \.self) { family in
-                        Text(family).tag(family)
+                Section("Layout & Frosted Glass") {
+                    Picker("Docked Edge", selection: dockEdgeBinding) {
+                        ForEach(DockEdge.allCases) { edge in
+                            Text(edge.displayName).tag(edge)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Default Panel Width")
+                            Spacer()
+                            Text("\(Int(panelWidth.rounded())) px")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(
+                            value: $panelWidth,
+                            in: Double(SideTermDefaults.minPanelWidth)...Double(SideTermDefaults.maxPanelWidth),
+                            step: 10
+                        )
+                    }
+
+                    Toggle("Frosted Glass Vibrancy", isOn: $useVibrancy)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(useVibrancy ? "Glass Tint Density" : "Background Opacity")
+                            Spacer()
+                            Text("\(Int((panelOpacity * 100).rounded()))%")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(
+                            value: $panelOpacity,
+                            in: SideTermDefaults.minOpacity...SideTermDefaults.maxOpacity,
+                            step: 0.01
+                        )
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Font Size")
-                        Spacer()
-                        Text("\(Int(fontSize.rounded())) pt")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: $fontSize,
-                        in: SideTermDefaults.minFontSize...SideTermDefaults.maxFontSize,
-                        step: 1
-                    )
-                }
-
-                Picker("Cursor Style", selection: cursorStyleBinding) {
-                    ForEach(TerminalCursorStyle.allCases) { style in
-                        Text(style.displayName).tag(style)
-                    }
+                Section("Behavior") {
+                    Toggle("Hover Screen Edge to Peek (250ms)", isOn: $hoverToPeek)
+                    Toggle("Auto-Hide on Focus Loss (when unpinned)", isOn: $autoHideOnBlur)
                 }
             }
-
-            Section("Frosted Glass") {
-                Toggle("Frosted Glass Vibrancy", isOn: $useVibrancy)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(useVibrancy ? "Glass Tint Density" : "Background Opacity")
-                        Spacer()
-                        Text("\(Int((panelOpacity * 100).rounded()))%")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(
-                        value: $panelOpacity,
-                        in: SideTermDefaults.minOpacity...SideTermDefaults.maxOpacity,
-                        step: 0.01
-                    )
-                }
-            }
-
-            Section("Behavior") {
-                Toggle("Hover Screen Edge to Peek (250ms)", isOn: $hoverToPeek)
-                Toggle("Auto-Hide on Focus Loss (when unpinned)", isOn: $autoHideOnBlur)
-            }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
-        .frame(width: 460, height: 575)
+        .frame(width: 520, height: 680)
     }
 }
 
-private struct ThemeSwatchView: View {
-    let theme: TerminalTheme
+private struct SettingsBrandHeader: View {
+    private var appIconImage: NSImage? {
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
+           let image = NSImage(contentsOf: url) {
+            return image
+        }
+        return NSApp.applicationIconImage
+    }
 
     var body: some View {
-        HStack(spacing: 2) {
-            Circle()
-                .fill(Color(nsColor: theme.background))
-                .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 0.5))
-                .frame(width: 10, height: 10)
-            Circle()
-                .fill(Color(nsColor: theme.accent))
-                .frame(width: 10, height: 10)
+        HStack(spacing: 12) {
+            if let icon = appIconImage {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 48, height: 48)
+            } else {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 32, weight: .semibold))
+                    .frame(width: 48, height: 48)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("SideTerm")
+                    .font(.system(size: 18, weight: .bold))
+                Text("Floating Frosted-Glass Terminal")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
         }
+    }
+}
+
+private struct ThemeCardButton: View {
+    let themeID: TerminalThemeID
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let theme = themeID.theme
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 4) {
+                    Text(">_")
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color(nsColor: theme.accent))
+                    Text("zsh")
+                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color(nsColor: theme.foreground).opacity(0.85))
+                    Spacer()
+                }
+
+                HStack(spacing: 4) {
+                    ForEach(Array(theme.previewDotColors.enumerated()), id: \.offset) { _, color in
+                        Circle()
+                            .fill(Color(nsColor: color))
+                            .frame(width: 8, height: 8)
+                    }
+                    Spacer()
+                }
+
+                Text(themeID.displayName)
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(Color(nsColor: theme.foreground))
+                    .lineLimit(1)
+            }
+            .padding(9)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color(nsColor: theme.background))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(
+                        isSelected
+                            ? Color(nsColor: theme.accent)
+                            : Color.white.opacity(0.14),
+                        lineWidth: isSelected ? 2 : 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
     }
 }

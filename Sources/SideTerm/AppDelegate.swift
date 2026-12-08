@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pinMenuItem: NSMenuItem!
     private var edgeLeftMenuItem: NSMenuItem!
     private var edgeRightMenuItem: NSMenuItem!
+    private var themeMenuItems: [TerminalThemeID: NSMenuItem] = [:]
 
     private var sidePanel: SidePanel!
     private var tabManager: TerminalTabManager!
@@ -151,6 +152,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         edgeRightMenuItem.target = self
 
+        let themeSubmenu = NSMenu(title: "Theme")
+        for themeID in TerminalThemeID.vibrantThemes {
+            let item = NSMenuItem(
+                title: themeID.displayName,
+                action: #selector(handleSelectTheme(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = themeID.rawValue
+            themeSubmenu.addItem(item)
+            themeMenuItems[themeID] = item
+        }
+        themeSubmenu.addItem(.separator())
+        for themeID in TerminalThemeID.classicThemes {
+            let item = NSMenuItem(
+                title: themeID.displayName,
+                action: #selector(handleSelectTheme(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = themeID.rawValue
+            themeSubmenu.addItem(item)
+            themeMenuItems[themeID] = item
+        }
+        let themeMenuItem = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
+        themeMenuItem.submenu = themeSubmenu
+
         let settingsItem = NSMenuItem(
             title: "Settings…",
             action: #selector(openSettings),
@@ -170,6 +198,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusMenu.addItem(.separator())
         statusMenu.addItem(edgeLeftMenuItem)
         statusMenu.addItem(edgeRightMenuItem)
+        statusMenu.addItem(.separator())
+        statusMenu.addItem(themeMenuItem)
         statusMenu.addItem(.separator())
         statusMenu.addItem(settingsItem)
         statusMenu.addItem(.separator())
@@ -445,9 +475,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let edge = SideTermDefaults.dockEdge
         edgeLeftMenuItem.state = (edge == .left) ? .on : .off
         edgeRightMenuItem.state = (edge == .right) ? .on : .off
+
+        let currentThemeID = SideTermDefaults.themeID
+        for (themeID, item) in themeMenuItems {
+            item.state = (themeID == currentThemeID) ? .on : .off
+        }
     }
 
     // MARK: - Menu Actions
+
+    @objc private func handleSelectTheme(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let themeID = TerminalThemeID(rawValue: raw) else {
+            return
+        }
+        SideTermDefaults.themeID = themeID
+        syncPreferences()
+    }
 
     @objc private func handleToggleMenu() {
         togglePanel()

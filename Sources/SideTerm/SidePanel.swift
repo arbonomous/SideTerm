@@ -89,6 +89,10 @@ final class SidePanel: NSPanel {
             visualEffectView.state = .inactive
             tintOverlayView.layer?.backgroundColor = theme.background.withAlphaComponent(CGFloat(clampedOpacity)).cgColor
         }
+
+        visualEffectView.layer?.borderColor = theme.isVibrant
+            ? theme.accent.withAlphaComponent(0.35).cgColor
+            : NSColor.white.withAlphaComponent(0.15).cgColor
     }
 
     func updateEdge(_ newEdge: DockEdge) {
