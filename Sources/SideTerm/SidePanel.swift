@@ -80,9 +80,9 @@ final class SidePanel: NSPanel {
             visualEffectView.material = .hudWindow
             visualEffectView.blendingMode = .behindWindow
             visualEffectView.state = .active
-            // Subtle dark tint over HUD vibrancy keeps terminal contrast crisp at user-chosen opacity.
-            let tintAlpha = CGFloat(max(0.18, (clampedOpacity - 0.5) * 0.85))
-            tintOverlayView.layer?.backgroundColor = NSColor(calibratedRed: 0.06, green: 0.07, blue: 0.09, alpha: tintAlpha).cgColor
+            // Dark tint over darkAqua HUD vibrancy keeps terminal text high-contrast even over bright windows.
+            let tintAlpha = CGFloat(max(0.32, (clampedOpacity - 0.35) * 0.9))
+            tintOverlayView.layer?.backgroundColor = NSColor(calibratedRed: 0.05, green: 0.06, blue: 0.08, alpha: tintAlpha).cgColor
         } else {
             visualEffectView.state = .inactive
             tintOverlayView.layer?.backgroundColor = NSColor(calibratedRed: 0.09, green: 0.10, blue: 0.12, alpha: CGFloat(clampedOpacity)).cgColor
@@ -244,6 +244,7 @@ final class SidePanel: NSPanel {
     // MARK: - Private Setup
 
     private func configureWindowProperties() {
+        appearance = NSAppearance(named: .darkAqua)
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         isOpaque = false
