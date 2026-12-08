@@ -1,0 +1,470 @@
+import AppKit
+import SwiftUI
+import KeyboardShortcuts
+
+extension KeyboardShortcuts.Name {
+    static let toggleSideTerm = Self(
+        "toggleSideTerm",
+        default: .init(.backslash, modifiers: [.command, .shift])
+    )
+}
+
+@main
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var statusItem: NSStatusItem!
+    private var statusMenu: NSMenu!
+    private var toggleMenuItem: NSMenuItem!
+    private var pinMenuItem: NSMenuItem!
+    private var edgeLeftMenuItem: NSMenuItem!
+    private var edgeRightMenuItem: NSMenuItem!
+
+    private var sidePanel: SidePanel!
+    private var tabManager: TerminalTabManager!
+    private var edgeHoverMonitor: EdgeHoverMonitor!
+    private var settingsWindow: NSWindow?
+
+    private var previousApplication: NSRunningApplication?
+    private var defaultsObserver: NSObjectProtocol?
+    private var screenObserver: NSObjectProtocol?
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) {
+            app.run()
+        }
+    }
+
+    // MARK: - NSApplicationDelegate
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        SideTermDefaults.registerDefaults()
+
+        setupMainMenu()
+        setupStatusBarItem()
+        setupPanelAndTerminal()
+        setupEdgeHoverMonitor()
+        setupGlobalShortcut()
+        setupObservers()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let defaultsObserver {
+            NotificationCenter.default.removeObserver(defaultsObserver)
+        }
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+        }
+        edgeHoverMonitor?.stop()
+        tabManager?.terminateAll()
+    }
+
+    // MARK: - Setup
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        // App menu
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "SideTerm")
+        let appSettingsItem = appMenu.addItem(
+            withTitle: "Settings…",
+            action: #selector(openSettings),
+            keyEquivalent: ","
+        )
+        appSettingsItem.target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(
+            withTitle: "Quit SideTerm",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // Shell / Tab menu
+        let shellMenuItem = NSMenuItem()
+        let shellMenu = NSMenu(title: "Shell")
+        let newTabItem = shellMenu.addItem(
+            withTitle: "New Tab",
+            action: #selector(handleNewTab),
+            keyEquivalent: "t"
+        )
+        newTabItem.target = self
+        let closeTabItem = shellMenu.addItem(
+            withTitle: "Close Tab",
+            action: #selector(handleCloseTab),
+            keyEquivalent: "w"
+        )
+        closeTabItem.target = self
+        shellMenuItem.submenu = shellMenu
+        mainMenu.addItem(shellMenuItem)
+
+        // Edit menu (enables standard Cmd+C / Cmd+V / Cmd+A in terminal & Settings)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    private func setupStatusBarItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        updateStatusBarIcon()
+
+        statusMenu = NSMenu()
+        statusMenu.delegate = self
+
+        toggleMenuItem = NSMenuItem(
+            title: "Show SideTerm",
+            action: #selector(handleToggleMenu),
+            keyEquivalent: ""
+        )
+        toggleMenuItem.target = self
+
+        pinMenuItem = NSMenuItem(
+            title: "Pin Panel",
+            action: #selector(handleTogglePin),
+            keyEquivalent: ""
+        )
+        pinMenuItem.target = self
+
+        edgeLeftMenuItem = NSMenuItem(
+            title: "Dock Left",
+            action: #selector(handleDockLeft),
+            keyEquivalent: ""
+        )
+        edgeLeftMenuItem.target = self
+
+        edgeRightMenuItem = NSMenuItem(
+            title: "Dock Right",
+            action: #selector(handleDockRight),
+            keyEquivalent: ""
+        )
+        edgeRightMenuItem.target = self
+
+        let settingsItem = NSMenuItem(
+            title: "Settings…",
+            action: #selector(openSettings),
+            keyEquivalent: ","
+        )
+        settingsItem.target = self
+
+        let quitItem = NSMenuItem(
+            title: "Quit SideTerm",
+            action: #selector(handleQuit),
+            keyEquivalent: "q"
+        )
+        quitItem.target = self
+
+        statusMenu.addItem(toggleMenuItem)
+        statusMenu.addItem(pinMenuItem)
+        statusMenu.addItem(.separator())
+        statusMenu.addItem(edgeLeftMenuItem)
+        statusMenu.addItem(edgeRightMenuItem)
+        statusMenu.addItem(.separator())
+        statusMenu.addItem(settingsItem)
+        statusMenu.addItem(.separator())
+        statusMenu.addItem(quitItem)
+
+        statusItem.menu = statusMenu
+    }
+
+    private func setupPanelAndTerminal() {
+        let edge = SideTermDefaults.dockEdge
+        let width = SideTermDefaults.panelWidth
+        let isPinned = SideTermDefaults.isPinned
+        let useVibrancy = SideTermDefaults.useVibrancy
+        let opacity = SideTermDefaults.panelOpacity
+
+        sidePanel = SidePanel(
+            dockEdge: edge,
+            width: width,
+            useVibrancy: useVibrancy,
+            opacity: opacity
+        )
+
+        tabManager = TerminalTabManager(
+            dockEdge: edge,
+            isPinned: isPinned,
+            useVibrancy: useVibrancy,
+            opacity: opacity
+        )
+
+        sidePanel.setMainContentView(tabManager.containerView)
+
+        tabManager.onPinToggle = { [weak self] in
+            self?.togglePin()
+        }
+        tabManager.onResizeBegan = { [weak self] in
+            self?.sidePanel.isResizing = true
+        }
+        tabManager.onLiveResize = { [weak self] newWidth in
+            self?.sidePanel.updateWidthLive(newWidth)
+        }
+        tabManager.onResizeEnded = { [weak self] finalWidth in
+            guard let self else { return }
+            self.sidePanel.isResizing = false
+            SideTermDefaults.panelWidth = finalWidth
+        }
+        tabManager.onAllTabsClosed = { [weak self] in
+            self?.hidePanel(restoreFocus: true)
+        }
+
+        sidePanel.onKeyEquivalent = { [weak self] event in
+            self?.handlePanelKeyEquivalent(event) ?? false
+        }
+        sidePanel.onResignKey = { [weak self] in
+            guard let self else { return }
+            let isOwnWindowKey = self.settingsWindow?.isKeyWindow ?? false
+            self.edgeHoverMonitor.handlePanelResignKey(
+                isPinned: SideTermDefaults.isPinned,
+                isAutoHideEnabled: SideTermDefaults.autoHideOnBlur,
+                isResizing: self.sidePanel.isResizing,
+                isOwnWindowKey: isOwnWindowKey,
+                hideAction: { [weak self] in
+                    self?.hidePanel(restoreFocus: false)
+                }
+            )
+        }
+    }
+
+    private func setupEdgeHoverMonitor() {
+        edgeHoverMonitor = EdgeHoverMonitor()
+        edgeHoverMonitor.isEnabled = SideTermDefaults.hoverToPeek
+        edgeHoverMonitor.dockEdge = SideTermDefaults.dockEdge
+        edgeHoverMonitor.shouldTriggerPeek = { [weak self] in
+            guard let self else { return false }
+            return !self.sidePanel.isShown
+        }
+        edgeHoverMonitor.onEdgePeek = { [weak self] screen in
+            self?.showPanel(on: screen)
+        }
+        edgeHoverMonitor.start()
+    }
+
+    private func setupGlobalShortcut() {
+        KeyboardShortcuts.onKeyUp(for: .toggleSideTerm) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.togglePanel()
+            }
+        }
+    }
+
+    private func setupObservers() {
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.syncPreferences()
+            }
+        }
+
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.sidePanel.snapToCurrentScreen()
+            }
+        }
+    }
+
+    // MARK: - Panel Visibility & Focus Management
+
+    func togglePanel() {
+        if sidePanel.isShown {
+            hidePanel(restoreFocus: true)
+        } else {
+            showPanel(on: nil)
+        }
+    }
+
+    func showPanel(on screen: NSScreen?) {
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           frontmost != NSRunningApplication.current {
+            previousApplication = frontmost
+        }
+
+        tabManager.ensureInitialTab()
+        sidePanel.slideIn(on: screen) { [weak self] in
+            guard let self else { return }
+            self.tabManager.focusActiveTerminal(in: self.sidePanel)
+        }
+    }
+
+    func hidePanel(restoreFocus: Bool) {
+        guard sidePanel.isShown else { return }
+        edgeHoverMonitor.recordHideCooldown()
+
+        sidePanel.slideOut { [weak self] in
+            guard let self, restoreFocus else { return }
+            self.restorePreviousApplicationFocus()
+        }
+    }
+
+    private func restorePreviousApplicationFocus() {
+        if let previous = previousApplication, !previous.isTerminated {
+            previous.activate(options: [])
+            previousApplication = nil
+        } else {
+            NSApp.hide(nil)
+        }
+    }
+
+    // MARK: - Preferences Sync
+
+    private func syncPreferences() {
+        let edge = SideTermDefaults.dockEdge
+        let width = SideTermDefaults.panelWidth
+        let isPinned = SideTermDefaults.isPinned
+        let useVibrancy = SideTermDefaults.useVibrancy
+        let opacity = SideTermDefaults.panelOpacity
+        let hoverToPeek = SideTermDefaults.hoverToPeek
+
+        updateStatusBarIcon()
+
+        sidePanel.updateEdge(edge)
+        if !sidePanel.isResizing {
+            sidePanel.updatePreferredWidth(width)
+        }
+        sidePanel.applyAppearance(useVibrancy: useVibrancy, opacity: opacity)
+
+        tabManager.setDockEdge(edge)
+        tabManager.setPinned(isPinned)
+        tabManager.applyAppearance(useVibrancy: useVibrancy, opacity: opacity)
+
+        edgeHoverMonitor.dockEdge = edge
+        edgeHoverMonitor.isEnabled = hoverToPeek
+    }
+
+    private func updateStatusBarIcon() {
+        guard let button = statusItem.button else { return }
+        let symbolName = SideTermDefaults.dockEdge.statusBarSymbolName
+        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "SideTerm")
+        image?.isTemplate = true
+        button.image = image
+    }
+
+    private func togglePin() {
+        SideTermDefaults.isPinned.toggle()
+        syncPreferences()
+    }
+
+    // MARK: - Key Equivalents (Cmd+T, Cmd+W, Cmd+1..9, Cmd+,)
+
+    private func handlePanelKeyEquivalent(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard modifiers == .command,
+              let chars = event.charactersIgnoringModifiers?.lowercased() else {
+            return false
+        }
+
+        switch chars {
+        case "t":
+            tabManager.newTab()
+            return true
+        case "w":
+            tabManager.closeActiveTab()
+            return true
+        case ",":
+            openSettings()
+            return true
+        case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+            if let number = Int(chars) {
+                tabManager.selectTab(at: number - 1)
+                return true
+            }
+            return false
+        default:
+            return false
+        }
+    }
+
+    // MARK: - NSMenuDelegate
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        toggleMenuItem.title = sidePanel.isShown ? "Hide SideTerm" : "Show SideTerm"
+
+        let pinned = SideTermDefaults.isPinned
+        pinMenuItem.title = pinned ? "Unpin Panel" : "Pin Panel"
+        pinMenuItem.state = pinned ? .on : .off
+
+        let edge = SideTermDefaults.dockEdge
+        edgeLeftMenuItem.state = (edge == .left) ? .on : .off
+        edgeRightMenuItem.state = (edge == .right) ? .on : .off
+    }
+
+    // MARK: - Menu Actions
+
+    @objc private func handleToggleMenu() {
+        togglePanel()
+    }
+
+    @objc private func handleTogglePin() {
+        togglePin()
+    }
+
+    @objc private func handleDockLeft() {
+        SideTermDefaults.dockEdge = .left
+        syncPreferences()
+    }
+
+    @objc private func handleDockRight() {
+        SideTermDefaults.dockEdge = .right
+        syncPreferences()
+    }
+
+    @objc private func handleNewTab() {
+        if !sidePanel.isShown {
+            showPanel(on: nil)
+        }
+        tabManager.newTab()
+    }
+
+    @objc private func handleCloseTab() {
+        tabManager.closeActiveTab()
+    }
+
+    @objc private func openSettings() {
+        if let existing = settingsWindow {
+            activateApp()
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let hostingController = NSHostingController(rootView: SettingsView())
+        let window = NSWindow(contentViewController: hostingController)
+        window.title = "SideTerm Settings"
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        settingsWindow = window
+
+        activateApp()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func handleQuit() {
+        NSApp.terminate(nil)
+    }
+
+    private func activateApp() {
+        if #available(macOS 14.0, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+}
