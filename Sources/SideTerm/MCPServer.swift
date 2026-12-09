@@ -231,9 +231,8 @@ final class MCPServer: ObservableObject {
         var header = "HTTP/1.1 \(response.statusCode) \(response.statusText)\r\n"
         header += "Content-Type: \(response.contentType); charset=utf-8\r\n"
         header += "Content-Length: \(response.body.count)\r\n"
-        header += "Access-Control-Allow-Origin: *\r\n"
-        header += "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
-        header += "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+        header += "Cache-Control: no-store\r\n"
+        header += "X-Content-Type-Options: nosniff\r\n"
         header += "Connection: close\r\n\r\n"
 
         var payload = Data(header.utf8)
@@ -247,16 +246,35 @@ final class MCPServer: ObservableObject {
     // MARK: - Routing & Auth
 
     private func routeHTTPRequest(_ request: HTTPRequest) async -> HTTPResponse {
+        // Block any cross-origin browser requests and DNS-rebinding probes.
+        if request.headers["origin"] != nil {
+            return .json(
+                ["error": "Cross-origin browser requests are forbidden."],
+                statusCode: 403,
+                statusText: "Forbidden"
+            )
+        }
+
+        guard Self.isLocalhostHost(request.headers["host"]) else {
+            return .json(
+                ["error": "Invalid Host header. Localhost only."],
+                statusCode: 403,
+                statusText: "Forbidden"
+            )
+        }
+
         if request.method == "OPTIONS" {
-            return .empty(statusCode: 204, statusText: "No Content")
+            return .json(
+                ["error": "Method Not Allowed"],
+                statusCode: 405,
+                statusText: "Method Not Allowed"
+            )
         }
 
         if request.method == "GET", request.path == "/health" {
             return .json([
                 "status": "ok",
-                "app": "SideTerm",
-                "version": AppUpdater.shared.installedVersion,
-                "mcpProtocol": "2024-11-05"
+                "app": "SideTerm"
             ])
         }
 
@@ -317,13 +335,45 @@ final class MCPServer: ObservableObject {
         }
     }
 
+    nonisolated private static func isLocalhostHost(_ host: String?) -> Bool {
+        guard let host else { return true }
+        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return false }
+
+        let allowedHosts = ["127.0.0.1", "localhost", "[::1]"]
+        if allowedHosts.contains(trimmed) {
+            return true
+        }
+        for allowed in allowedHosts {
+            let prefix = allowed + ":"
+            if trimmed.hasPrefix(prefix) {
+                let portPart = trimmed.dropFirst(prefix.count)
+                return !portPart.isEmpty && portPart.allSatisfy { $0.isASCII && $0.isNumber }
+            }
+        }
+        return false
+    }
+
+    nonisolated private static func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
+        let lhsBytes = Array(lhs.utf8)
+        let rhsBytes = Array(rhs.utf8)
+        guard !lhsBytes.isEmpty, lhsBytes.count == rhsBytes.count else {
+            return false
+        }
+        var diff: UInt8 = 0
+        for i in 0..<lhsBytes.count {
+            diff |= lhsBytes[i] ^ rhsBytes[i]
+        }
+        return diff == 0
+    }
+
     private func isAuthorized(_ headers: [String: String]) -> Bool {
         let expected = SideTermDefaults.mcpToken
         guard let auth = headers["authorization"] else { return false }
         let prefix = "Bearer "
         guard auth.hasPrefix(prefix) else { return false }
         let provided = String(auth.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-        return provided == expected
+        return Self.constantTimeEquals(provided, expected)
     }
 
     private func parseJSONObject(_ data: Data) -> [String: Any] {
@@ -681,11 +731,124 @@ final class MCPServer: ObservableObject {
         ]
     ]
 
-    /// Generates a cryptographically random 32-character hex token.
+    /// Generates a cryptographically random 64-character (256-bit) hex token.
     nonisolated static func generateToken() -> String {
-        var bytes = [UInt8](repeating: 0, count: 16)
+        var bytes = [UInt8](repeating: 0, count: 32)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Persists the MCP Bearer token in macOS Keychain (with a 0600 Application Support fallback if Keychain is unavailable)
+/// and automatically migrates/clears any legacy UserDefaults entry.
+enum MCPTokenStore {
+    private static let service = "com.arbonomous.sideterm.mcp"
+    private static let account = "bearer-token"
+
+    static func loadOrCreateToken() -> String {
+        var result: AnyObject?
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+
+        if status == errSecSuccess,
+           let data = result as? Data,
+           let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !token.isEmpty {
+            UserDefaults.standard.removeObject(forKey: SideTermDefaults.mcpTokenKey)
+            return token
+        }
+
+        if status == errSecItemNotFound {
+            let legacy = UserDefaults.standard.string(forKey: SideTermDefaults.mcpTokenKey)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let token = (legacy?.isEmpty == false) ? legacy! : MCPServer.generateToken()
+            saveToken(token)
+            return token
+        }
+
+        // Keychain returned an unexpected status (e.g., ACL/headless environment); use 0600 fallback file.
+        if let fallback = readFallbackTokenFile() {
+            UserDefaults.standard.removeObject(forKey: SideTermDefaults.mcpTokenKey)
+            return fallback
+        }
+
+        let legacy = UserDefaults.standard.string(forKey: SideTermDefaults.mcpTokenKey)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = (legacy?.isEmpty == false) ? legacy! : MCPServer.generateToken()
+        UserDefaults.standard.removeObject(forKey: SideTermDefaults.mcpTokenKey)
+        writeFallbackTokenFile(token)
+        return token
+    }
+
+    static func saveToken(_ token: String) {
+        UserDefaults.standard.removeObject(forKey: SideTermDefaults.mcpTokenKey)
+
+        let deleteQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(deleteQuery as CFDictionary)
+
+        guard let data = token.data(using: .utf8) else { return }
+        let addQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+        ]
+        let status = SecItemAdd(addQuery as CFDictionary, nil)
+        if status == errSecSuccess {
+            removeFallbackTokenFile()
+        } else {
+            writeFallbackTokenFile(token)
+        }
+    }
+
+    @discardableResult
+    static func regenerateToken() -> String {
+        let token = MCPServer.generateToken()
+        saveToken(token)
+        return token
+    }
+
+    // MARK: - 0600 Fallback Storage
+
+    private static func fallbackTokenURL() -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("SideTerm", isDirectory: true)
+            .appendingPathComponent(".mcp_token", isDirectory: false)
+    }
+
+    private static func readFallbackTokenFile() -> String? {
+        guard let url = fallbackTokenURL(),
+              let raw = try? String(contentsOf: url, encoding: .utf8) else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func writeFallbackTokenFile(_ token: String) {
+        guard let fileURL = fallbackTokenURL() else { return }
+        let dirURL = fileURL.deletingLastPathComponent()
+        let fm = FileManager.default
+        try? fm.createDirectory(at: dirURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dirURL.path)
+        try? token.write(to: fileURL, atomically: true, encoding: .utf8)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    }
+
+    private static func removeFallbackTokenFile() {
+        guard let url = fallbackTokenURL() else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 }
 

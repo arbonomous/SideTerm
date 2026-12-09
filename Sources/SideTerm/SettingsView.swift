@@ -101,7 +101,7 @@ enum SideTermDefaults {
             backgroundGradientKey: BackgroundGradientID.none.rawValue,
             glassMaterialKey: GlassMaterialStyle.hudWindow.rawValue,
             autoCheckUpdatesKey: true,
-            mcpEnabledKey: true,
+            mcpEnabledKey: false,
             mcpPortKey: defaultMCPPort,
             mcpRequireApprovalKey: true
         ])
@@ -192,15 +192,10 @@ enum SideTermDefaults {
 
     static var mcpToken: String {
         get {
-            if let existing = UserDefaults.standard.string(forKey: mcpTokenKey), !existing.isEmpty {
-                return existing
-            }
-            let generated = MCPServer.generateToken()
-            UserDefaults.standard.set(generated, forKey: mcpTokenKey)
-            return generated
+            MCPTokenStore.loadOrCreateToken()
         }
         set {
-            UserDefaults.standard.set(newValue, forKey: mcpTokenKey)
+            MCPTokenStore.saveToken(newValue)
         }
     }
 
@@ -343,7 +338,7 @@ struct SettingsView: View {
     @AppStorage(SideTermDefaults.backgroundGradientKey) private var backgroundGradientRaw: String = BackgroundGradientID.none.rawValue
     @AppStorage(SideTermDefaults.glassMaterialKey) private var glassMaterialRaw: String = GlassMaterialStyle.hudWindow.rawValue
     @AppStorage(SideTermDefaults.autoCheckUpdatesKey) private var autoCheckUpdates: Bool = true
-    @AppStorage(SideTermDefaults.mcpEnabledKey) private var mcpEnabled: Bool = true
+    @AppStorage(SideTermDefaults.mcpEnabledKey) private var mcpEnabled: Bool = false
     @AppStorage(SideTermDefaults.mcpPortKey) private var mcpPort: Int = SideTermDefaults.defaultMCPPort
     @AppStorage(SideTermDefaults.mcpRequireApprovalKey) private var mcpRequireApproval: Bool = true
     @ObservedObject private var updater = AppUpdater.shared
@@ -679,11 +674,15 @@ struct SettingsView: View {
                         Spacer()
 
                         Button("Reset Token") {
-                            SideTermDefaults.mcpToken = MCPServer.generateToken()
-                            showCopiedFeedback("Token regenerated")
+                            _ = MCPTokenStore.regenerateToken()
+                            showCopiedFeedback("Token regenerated in Keychain")
                         }
                         .buttonStyle(.bordered)
                     }
+
+                    Text("Localhost-only (127.0.0.1) · Keychain Bearer token · Browser origins blocked")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
 
                     if let feedback = copiedFeedback {
                         Text(feedback)
