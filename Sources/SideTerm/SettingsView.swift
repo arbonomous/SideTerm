@@ -43,6 +43,7 @@ enum SideTermDefaults {
     static let customBackgroundHexKey = "sideTerm.customBackgroundHex"
     static let backgroundGradientKey = "sideTerm.backgroundGradient"
     static let glassMaterialKey = "sideTerm.glassMaterial"
+    static let autoCheckUpdatesKey = "sideTerm.autoCheckUpdates"
 
     static let minPanelWidth: CGFloat = 300
     static let maxPanelWidth: CGFloat = 900
@@ -93,7 +94,8 @@ enum SideTermDefaults {
             useCustomBackgroundKey: false,
             customBackgroundHexKey: defaultCustomBackgroundHex,
             backgroundGradientKey: BackgroundGradientID.none.rawValue,
-            glassMaterialKey: GlassMaterialStyle.hudWindow.rawValue
+            glassMaterialKey: GlassMaterialStyle.hudWindow.rawValue,
+            autoCheckUpdatesKey: true
         ])
     }
 
@@ -157,6 +159,11 @@ enum SideTermDefaults {
     static var autoHideOnMouseLeave: Bool {
         get { UserDefaults.standard.bool(forKey: autoHideOnMouseLeaveKey) }
         set { UserDefaults.standard.set(newValue, forKey: autoHideOnMouseLeaveKey) }
+    }
+
+    static var autoCheckUpdates: Bool {
+        get { UserDefaults.standard.bool(forKey: autoCheckUpdatesKey) }
+        set { UserDefaults.standard.set(newValue, forKey: autoCheckUpdatesKey) }
     }
 
     static var themeID: TerminalThemeID {
@@ -292,6 +299,8 @@ struct SettingsView: View {
     @AppStorage(SideTermDefaults.customBackgroundHexKey) private var customBackgroundHex: String = SideTermDefaults.defaultCustomBackgroundHex
     @AppStorage(SideTermDefaults.backgroundGradientKey) private var backgroundGradientRaw: String = BackgroundGradientID.none.rawValue
     @AppStorage(SideTermDefaults.glassMaterialKey) private var glassMaterialRaw: String = GlassMaterialStyle.hudWindow.rawValue
+    @AppStorage(SideTermDefaults.autoCheckUpdatesKey) private var autoCheckUpdates: Bool = true
+    @ObservedObject private var updater = AppUpdater.shared
     @State private var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
 
     private let fontFamilies = SideTermDefaults.availableFontFamilies
@@ -373,7 +382,7 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SettingsBrandHeader()
+            SettingsBrandHeader(updater: updater)
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
                 .padding(.bottom, 8)
@@ -381,6 +390,35 @@ struct SettingsView: View {
             Form {
                 Section("Shortcut") {
                     KeyboardShortcuts.Recorder("Toggle SideTerm:", name: .toggleSideTerm)
+                }
+
+                Section("Updates") {
+                    UpdateStatusRow(updater: updater)
+
+                    HStack(spacing: 10) {
+                        Button("Check for Updates") {
+                            updater.checkForUpdates(userInitiated: true)
+                        }
+                        .disabled(updater.isBusy)
+
+                        Spacer()
+
+                        if updater.availableUpdate != nil {
+                            Button("Update & Relaunch") {
+                                updater.installUpdate()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(updater.isBusy)
+                        } else {
+                            Button("Update & Relaunch") {
+                                updater.installUpdate()
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(updater.isBusy)
+                        }
+                    }
+
+                    Toggle("Automatically Check for Updates", isOn: $autoCheckUpdates)
                 }
 
                 Section("Color Themes") {
@@ -571,12 +609,21 @@ struct SettingsView: View {
 }
 
 private struct SettingsBrandHeader: View {
+    @ObservedObject var updater: AppUpdater
+
     private var appIconImage: NSImage? {
         if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
            let image = NSImage(contentsOf: url) {
             return image
         }
         return NSApp.applicationIconImage
+    }
+
+    private var versionSubtitle: String {
+        if let short = updater.installedCommitShort {
+            return "v\(updater.installedVersion) · \(short)"
+        }
+        return "v\(updater.installedVersion)"
     }
 
     var body: some View {
@@ -594,14 +641,101 @@ private struct SettingsBrandHeader: View {
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("SideTerm")
-                    .font(.system(size: 18, weight: .bold))
+                HStack(spacing: 8) {
+                    Text("SideTerm")
+                        .font(.system(size: 18, weight: .bold))
+                    Text(versionSubtitle)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
                 Text("Floating Frosted-Glass Terminal")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
 
             Spacer()
+
+            if updater.availableUpdate != nil {
+                Text("Update Available")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.accentColor))
+            }
+        }
+    }
+}
+
+private struct UpdateStatusRow: View {
+    @ObservedObject var updater: AppUpdater
+
+    var body: some View {
+        switch updater.state {
+        case .idle:
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle")
+                    .foregroundStyle(.secondary)
+                if let short = updater.installedCommitShort {
+                    Text("Installed: Version \(updater.installedVersion) (\(short))")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Installed: Version \(updater.installedVersion)")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.system(size: 12.5))
+
+        case .checking:
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Checking GitHub for updates…")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.system(size: 12.5))
+
+        case .upToDate(let commitShort):
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Up to date (\(commitShort))")
+            }
+            .font(.system(size: 12.5))
+
+        case .updateAvailable(let info):
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                    Text("Update available (\(info.shortSHA))")
+                        .fontWeight(.medium)
+                }
+                Text(info.message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            .font(.system(size: 12.5))
+
+        case .updating(let stage):
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(stage)
+                    .foregroundStyle(.secondary)
+            }
+            .font(.system(size: 12.5))
+
+        case .failed(let message):
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                Text(message)
+                    .foregroundStyle(.red)
+                    .lineLimit(3)
+            }
+            .font(.system(size: 12))
         }
     }
 }

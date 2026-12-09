@@ -179,6 +179,7 @@ final class TerminalTabManager: NSObject {
     private let headerSeparator = NSView()
     private let tabScrollView = NSScrollView()
     private let tabStackView = NSStackView()
+    private let updateButton = HeaderIconButton(symbolName: "arrow.down.circle.fill", accessibilityDescription: "Update Available")
     private let paletteButton = HeaderIconButton(symbolName: "command", accessibilityDescription: "Command Palette")
     private let newTabButton = HeaderIconButton(symbolName: "plus", accessibilityDescription: "New Tab")
     private let pinButton = HeaderIconButton(symbolName: "pin", accessibilityDescription: "Pin Panel")
@@ -186,6 +187,7 @@ final class TerminalTabManager: NSObject {
     private let terminalHostView = NSView()
     private let resizeHandle = EdgeResizeHandleView()
 
+    private var updateButtonWidthConstraint: NSLayoutConstraint?
     private var resizeHandleLeadingConstraint: NSLayoutConstraint?
     private var resizeHandleTrailingConstraint: NSLayoutConstraint?
     private var contentLeadingConstraint: NSLayoutConstraint?
@@ -207,6 +209,7 @@ final class TerminalTabManager: NSObject {
     var onPinToggle: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     var onOpenPalette: (() -> Void)?
+    var onUpdateRequested: (() -> Void)?
     var onLiveResize: ((CGFloat) -> Void)?
     var onResizeBegan: (() -> Void)?
     var onResizeEnded: ((CGFloat) -> Void)?
@@ -266,6 +269,19 @@ final class TerminalTabManager: NSObject {
     func setPinned(_ pinned: Bool) {
         isPinned = pinned
         updatePinButtonAppearance()
+    }
+
+    func setUpdateAvailable(_ available: Bool, tooltip: String?) {
+        updateButton.isHidden = !available
+        updateButtonWidthConstraint?.constant = available ? 26 : 0
+        updateButton.toolTip = tooltip ?? "Update SideTerm"
+        let accentTint = isLightSurface ? NSColor.controlAccentColor : currentTheme.accent
+        updateButton.setSymbol(
+            "arrow.down.circle.fill",
+            accessibilityDescription: "Update Available",
+            tintColor: accentTint
+        )
+        headerView.needsLayout = true
     }
 
     func applyAppearance(
@@ -644,6 +660,12 @@ final class TerminalTabManager: NSObject {
         tabScrollView.hasVerticalScroller = false
         tabScrollView.borderType = .noBorder
 
+        updateButton.isHidden = true
+        updateButton.toolTip = "Update Available"
+        updateButton.onClick = { [weak self] in
+            self?.onUpdateRequested?()
+        }
+
         paletteButton.toolTip = "Command Palette & Snippets (⌘K)"
         paletteButton.onClick = { [weak self] in
             self?.onOpenPalette?()
@@ -681,6 +703,7 @@ final class TerminalTabManager: NSObject {
         }
 
         headerView.addSubview(tabScrollView)
+        headerView.addSubview(updateButton)
         headerView.addSubview(paletteButton)
         headerView.addSubview(newTabButton)
         headerView.addSubview(pinButton)
@@ -691,6 +714,9 @@ final class TerminalTabManager: NSObject {
         containerView.addSubview(terminalHostView)
         containerView.addSubview(resizeHandle)
 
+        let updateWidth = updateButton.widthAnchor.constraint(equalToConstant: 0)
+        updateButtonWidthConstraint = updateWidth
+
         NSLayoutConstraint.activate([
             tabStackView.topAnchor.constraint(equalTo: clipView.topAnchor),
             tabStackView.bottomAnchor.constraint(equalTo: clipView.bottomAnchor),
@@ -698,9 +724,14 @@ final class TerminalTabManager: NSObject {
             tabStackView.heightAnchor.constraint(equalTo: tabScrollView.heightAnchor),
 
             tabScrollView.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 12),
-            tabScrollView.trailingAnchor.constraint(equalTo: paletteButton.leadingAnchor, constant: -6),
+            tabScrollView.trailingAnchor.constraint(equalTo: updateButton.leadingAnchor, constant: -6),
             tabScrollView.topAnchor.constraint(equalTo: headerView.topAnchor),
             tabScrollView.bottomAnchor.constraint(equalTo: headerView.bottomAnchor),
+
+            updateButton.trailingAnchor.constraint(equalTo: paletteButton.leadingAnchor, constant: -3),
+            updateButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+            updateWidth,
+            updateButton.heightAnchor.constraint(equalToConstant: 26),
 
             paletteButton.trailingAnchor.constraint(equalTo: newTabButton.leadingAnchor, constant: -3),
             paletteButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
@@ -775,10 +806,14 @@ final class TerminalTabManager: NSObject {
         let iconTint = isLight
             ? NSColor.black.withAlphaComponent(0.75)
             : NSColor.white.withAlphaComponent(0.85)
+        let accentTint = isLight ? NSColor.controlAccentColor : currentTheme.accent
 
         headerSeparator.layer?.backgroundColor = isLight
             ? NSColor.black.withAlphaComponent(0.10).cgColor
             : NSColor.white.withAlphaComponent(0.10).cgColor
+
+        updateButton.isLightBackground = isLight
+        updateButton.setSymbol("arrow.down.circle.fill", accessibilityDescription: "Update Available", tintColor: accentTint)
 
         paletteButton.isLightBackground = isLight
         paletteButton.setSymbol("command", accessibilityDescription: "Command Palette", tintColor: iconTint)

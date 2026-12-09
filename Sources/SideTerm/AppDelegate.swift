@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pinMenuItem: NSMenuItem!
     private var edgeLeftMenuItem: NSMenuItem!
     private var edgeRightMenuItem: NSMenuItem!
+    private var checkForUpdatesMenuItem: NSMenuItem!
+    private var appMenuUpdateItem: NSMenuItem!
     private var themeMenuItems: [TerminalThemeID: NSMenuItem] = [:]
 
     private var sidePanel: SidePanel!
@@ -56,6 +58,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupEdgeHoverMonitor()
         setupGlobalShortcut()
         setupObservers()
+
+        AppUpdater.shared.onUpdateStateChanged = { [weak self] in
+            self?.syncUpdateIndicator()
+        }
+        syncUpdateIndicator()
+
+        if SideTermDefaults.autoCheckUpdates {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if SideTermDefaults.autoCheckUpdates {
+                    AppUpdater.shared.checkForUpdates(userInitiated: false)
+                }
+            }
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -87,6 +103,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // App menu
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu(title: "SideTerm")
+        appMenuUpdateItem = appMenu.addItem(
+            withTitle: "Check for Updates…",
+            action: #selector(handleUpdateMenuAction),
+            keyEquivalent: ""
+        )
+        appMenuUpdateItem.target = self
         let appSettingsItem = appMenu.addItem(
             withTitle: "Settings…",
             action: #selector(openSettings),
@@ -202,6 +224,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         settingsItem.target = self
 
+        checkForUpdatesMenuItem = NSMenuItem(
+            title: "Check for Updates…",
+            action: #selector(handleUpdateMenuAction),
+            keyEquivalent: ""
+        )
+        checkForUpdatesMenuItem.target = self
+
         let quitItem = NSMenuItem(
             title: "Quit SideTerm",
             action: #selector(handleQuit),
@@ -218,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusMenu.addItem(themeMenuItem)
         statusMenu.addItem(.separator())
         statusMenu.addItem(settingsItem)
+        statusMenu.addItem(checkForUpdatesMenuItem)
         statusMenu.addItem(.separator())
         statusMenu.addItem(quitItem)
 
@@ -272,6 +302,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         tabManager.onOpenPalette = { [weak self] in
             self?.toggleCommandPalette()
+        }
+        tabManager.onUpdateRequested = { [weak self] in
+            self?.openSettings()
         }
         tabManager.onResizeBegan = { [weak self] in
             self?.sidePanel.isResizing = true
@@ -571,6 +604,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .dockRight:
             SideTermDefaults.dockEdge = .right
             syncPreferences()
+        case .checkForUpdates:
+            openSettings()
+            AppUpdater.shared.checkForUpdates(userInitiated: true)
+        case .updateSideTerm:
+            openSettings()
+            AppUpdater.shared.installUpdate()
         case .openSettings:
             openSettings()
         }
@@ -672,6 +711,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MARK: - Updates Indicator
+
+    private func syncUpdateIndicator() {
+        switch AppUpdater.shared.state {
+        case .updateAvailable(let info):
+            tabManager?.setUpdateAvailable(true, tooltip: "Update available (\(info.shortSHA)): \(info.message)")
+            let title = "Update SideTerm Now (\(info.shortSHA))"
+            checkForUpdatesMenuItem?.title = title
+            checkForUpdatesMenuItem?.isEnabled = true
+            appMenuUpdateItem?.title = title
+            appMenuUpdateItem?.isEnabled = true
+
+        case .updating(let stage):
+            tabManager?.setUpdateAvailable(false, tooltip: nil)
+            checkForUpdatesMenuItem?.title = stage
+            checkForUpdatesMenuItem?.isEnabled = false
+            appMenuUpdateItem?.title = stage
+            appMenuUpdateItem?.isEnabled = false
+
+        case .checking:
+            tabManager?.setUpdateAvailable(false, tooltip: nil)
+            checkForUpdatesMenuItem?.title = "Checking for Updates…"
+            checkForUpdatesMenuItem?.isEnabled = false
+            appMenuUpdateItem?.title = "Checking for Updates…"
+            appMenuUpdateItem?.isEnabled = false
+
+        case .idle, .upToDate, .failed:
+            tabManager?.setUpdateAvailable(false, tooltip: nil)
+            checkForUpdatesMenuItem?.title = "Check for Updates…"
+            checkForUpdatesMenuItem?.isEnabled = true
+            appMenuUpdateItem?.title = "Check for Updates…"
+            appMenuUpdateItem?.isEnabled = true
+        }
+    }
+
     // MARK: - NSMenuDelegate
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -689,9 +763,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for (themeID, item) in themeMenuItems {
             item.state = (themeID == currentThemeID) ? .on : .off
         }
+
+        syncUpdateIndicator()
     }
 
     // MARK: - Menu Actions
+
+    @objc private func handleUpdateMenuAction() {
+        openSettings()
+        if AppUpdater.shared.availableUpdate != nil {
+            AppUpdater.shared.installUpdate()
+        } else if !AppUpdater.shared.isBusy {
+            AppUpdater.shared.checkForUpdates(userInitiated: true)
+        }
+    }
 
     @objc private func handleSelectTheme(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,

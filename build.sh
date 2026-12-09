@@ -56,6 +56,22 @@ chmod +x "${MACOS_DIR}/${APP_NAME}"
 cp "${SCRIPT_DIR}/Info.plist" "${CONTENTS_DIR}/Info.plist"
 printf 'APPL????' > "${CONTENTS_DIR}/PkgInfo"
 
+# Record git commit and source checkout path in the built bundle's Info.plist for in-app updates.
+GIT_COMMIT="$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || true)"
+GIT_SHORT_COMMIT="$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || true)"
+if [[ -x /usr/libexec/PlistBuddy ]]; then
+    if [[ -n "$GIT_COMMIT" ]]; then
+        /usr/libexec/PlistBuddy -c "Add :SideTermCommitSHA string ${GIT_COMMIT}" "${CONTENTS_DIR}/Info.plist" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Set :SideTermCommitSHA ${GIT_COMMIT}" "${CONTENTS_DIR}/Info.plist"
+    fi
+    if [[ -n "$GIT_SHORT_COMMIT" ]]; then
+        /usr/libexec/PlistBuddy -c "Add :SideTermCommitShort string ${GIT_SHORT_COMMIT}" "${CONTENTS_DIR}/Info.plist" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Set :SideTermCommitShort ${GIT_SHORT_COMMIT}" "${CONTENTS_DIR}/Info.plist"
+    fi
+    /usr/libexec/PlistBuddy -c "Add :SideTermSourceDir string ${SCRIPT_DIR}" "${CONTENTS_DIR}/Info.plist" 2>/dev/null \
+        || /usr/libexec/PlistBuddy -c "Set :SideTermSourceDir ${SCRIPT_DIR}" "${CONTENTS_DIR}/Info.plist"
+fi
+
 # Bundle AppIcon.png (used in Settings header) and compile multi-resolution AppIcon.icns for macOS Finder/Spotlight.
 ICON_SRC="${SCRIPT_DIR}/Assets/AppIcon.png"
 if [[ -f "$ICON_SRC" ]]; then

@@ -25,6 +25,7 @@
 - **In-Terminal Search (`⌘F`)**: Native floating find bar with scrollback search, match highlighting, and match counts (`⌘G` / `⇧⌘G`).
 - **Finder Drag-and-Drop & Clickable URLs**: Drag files or folders from Finder directly into SideTerm to insert shell-escaped paths, and `⌘+Click` URLs to open them.
 - **Live Edge-Drag Resizing**: Drag the 4px inner edge (`300px–900px`) with smooth real-time `SIGWINCH` terminal reflow and persistent width.
+- **One-Click In-App Updates**: Checks GitHub (`main`) automatically or on demand and rebuilds, swaps, and relaunches `SideTerm.app` directly from Settings (`⌘,`), the menu bar, header badge, or Command Palette (`⌘K`).
 - **Native macOS Integration**: Custom app icon in both the Dock and top menu bar, configurable global hotkey via [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts), native **Start SideTerm at Login** (`SMAppService`), and no App Sandbox so Homebrew, SSH, and CLI tools work out of the box.
 
 ---
@@ -46,7 +47,7 @@ cd SideTerm
 ./install.sh
 ```
 
-This compiles the release `.app` bundle with multi-resolution `AppIcon.icns`, installs it to `/Applications/SideTerm.app`, and launches it. You can then enable **Start SideTerm at Login** in Settings (`⌘,`).
+This compiles the release `.app` bundle with multi-resolution `AppIcon.icns`, installs it to `/Applications/SideTerm.app`, and launches it. You can then enable **Start SideTerm at Login** in Settings (`⌘,`). Once installed, future updates can be installed directly inside the app via **Check for Updates… / Update & Relaunch**.
 
 ### Build & Run Locally
 
@@ -88,6 +89,7 @@ SideTerm/
 │   └── AppIcon.png                    # 1024×1024 glassmorphic macOS squircle logo
 └── Sources/SideTerm/
     ├── AppDelegate.swift              # Menu bar, Dock icon, global hotkey, shortcuts, lifecycle
+    ├── AppUpdater.swift               # In-app GitHub update check, background build, atomic relaunch
     ├── SidePanel.swift                # Floating frosted NSPanel, gradients, CoreAnimation slides
     ├── TerminalTabManager.swift       # Multi-tab & split-pane tree, drag-and-drop, resize handle
     ├── EdgeHoverMonitor.swift         # 2px/250ms edge-hover peek, mouse-leave & blur auto-hide

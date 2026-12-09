@@ -49,6 +49,8 @@ enum PaletteAction: String, CaseIterable {
     case togglePin
     case dockLeft
     case dockRight
+    case checkForUpdates
+    case updateSideTerm
     case openSettings
 
     var title: String {
@@ -60,6 +62,8 @@ enum PaletteAction: String, CaseIterable {
         case .togglePin: return "Toggle Pin Panel"
         case .dockLeft: return "Dock to Left Edge"
         case .dockRight: return "Dock to Right Edge"
+        case .checkForUpdates: return "Check for Updates"
+        case .updateSideTerm: return "Update SideTerm & Relaunch"
         case .openSettings: return "Open Settings"
         }
     }
@@ -73,6 +77,8 @@ enum PaletteAction: String, CaseIterable {
         case .togglePin: return ""
         case .dockLeft: return ""
         case .dockRight: return ""
+        case .checkForUpdates: return ""
+        case .updateSideTerm: return ""
         case .openSettings: return "⌘,"
         }
     }
@@ -86,6 +92,8 @@ enum PaletteAction: String, CaseIterable {
         case .togglePin: return "pin"
         case .dockLeft: return "sidebar.left"
         case .dockRight: return "sidebar.right"
+        case .checkForUpdates: return "arrow.clockwise.circle"
+        case .updateSideTerm: return "arrow.down.circle.fill"
         case .openSettings: return "gearshape"
         }
     }
