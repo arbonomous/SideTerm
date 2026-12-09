@@ -33,6 +33,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var screenObserver: NSObjectProtocol?
 
     static func main() {
+        if CommandLine.arguments.contains("--mcp") {
+            MCPStdioBridge.run()
+            return
+        }
+
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -58,6 +63,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupEdgeHoverMonitor()
         setupGlobalShortcut()
         setupObservers()
+
+        MCPServer.shared.controlDelegate = self
+        MCPServer.shared.syncConfiguration(
+            enabled: SideTermDefaults.mcpEnabled,
+            port: SideTermDefaults.mcpPort
+        )
 
         AppUpdater.shared.onUpdateStateChanged = { [weak self] in
             self?.syncUpdateIndicator()
@@ -91,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
         }
+        MCPServer.shared.stop()
         edgeHoverMonitor?.stop()
         tabManager?.terminateAll()
     }
@@ -494,6 +506,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         edgeHoverMonitor.dockEdge = edge
         edgeHoverMonitor.isEnabled = hoverToPeek
         edgeHoverMonitor.isAutoHideOnMouseLeaveEnabled = autoHideOnMouseLeave
+
+        MCPServer.shared.syncConfiguration(
+            enabled: SideTermDefaults.mcpEnabled,
+            port: SideTermDefaults.mcpPort
+        )
     }
 
     private func updateStatusBarIcon() {
@@ -850,5 +867,87 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             NSApp.activate(ignoringOtherApps: true)
         }
+    }
+}
+
+// MARK: - SideTermControlDelegate (Universal MCP / HTTP API)
+
+extension AppDelegate: SideTermControlDelegate {
+    func mcpListPanes() -> [PaneSnapshot] {
+        tabManager.listPaneSnapshots()
+    }
+
+    func mcpReadOutput(paneID: UUID?, maxLines: Int) -> String? {
+        tabManager.readOutput(paneID: paneID, maxLines: maxLines)
+    }
+
+    func mcpRunCommand(_ command: String, paneID: UUID?, newTab: Bool, showPanel shouldShow: Bool) -> PaneSnapshot? {
+        if shouldShow, !sidePanel.isShown {
+            showPanel(on: nil)
+        }
+        return tabManager.runCommand(command, paneID: paneID, newTab: newTab)
+    }
+
+    func mcpSendKeys(text: String?, controlKey: String?, paneID: UUID?) -> Bool {
+        if let controlKey {
+            let sequence: String
+            switch controlKey.lowercased() {
+            case "ctrl+c", "c-c", "^c": sequence = "\u{03}"
+            case "ctrl+d", "c-d", "^d": sequence = "\u{04}"
+            case "ctrl+z", "c-z", "^z": sequence = "\u{1A}"
+            case "ctrl+l", "c-l", "^l": sequence = "\u{0C}"
+            case "enter", "return": sequence = "\r"
+            case "escape", "esc": sequence = "\u{1B}"
+            default: sequence = text ?? ""
+            }
+            guard !sequence.isEmpty else { return false }
+            return tabManager.sendInput(sequence, paneID: paneID)
+        }
+        guard let text else { return false }
+        return tabManager.sendInput(text, paneID: paneID)
+    }
+
+    func mcpNewTab(directory: String?) -> PaneSnapshot? {
+        if !sidePanel.isShown {
+            showPanel(on: nil)
+        }
+        return tabManager.newTabSnapshot(inDirectory: directory)
+    }
+
+    func mcpSplitPane(isVertical: Bool) -> PaneSnapshot? {
+        if !sidePanel.isShown {
+            showPanel(on: nil)
+        }
+        return tabManager.splitActivePaneSnapshot(isVertical: isVertical)
+    }
+
+    func mcpClosePane(paneID: UUID?) -> Bool {
+        tabManager.closePaneByID(paneID)
+    }
+
+    func mcpSetPanelVisibility(show: Bool) {
+        if show {
+            if !sidePanel.isShown {
+                showPanel(on: nil)
+            }
+        } else {
+            hidePanel(restoreFocus: true)
+        }
+    }
+
+    func mcpSetPinned(_ pinned: Bool) {
+        SideTermDefaults.isPinned = pinned
+        syncPreferences()
+    }
+
+    func mcpRequestCommandApproval(command: String) -> Bool {
+        activateApp()
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "Allow AI to run command in SideTerm?"
+        alert.informativeText = command
+        alert.addButton(withTitle: "Run Command")
+        alert.addButton(withTitle: "Deny")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 }

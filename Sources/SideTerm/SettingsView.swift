@@ -44,6 +44,10 @@ enum SideTermDefaults {
     static let backgroundGradientKey = "sideTerm.backgroundGradient"
     static let glassMaterialKey = "sideTerm.glassMaterial"
     static let autoCheckUpdatesKey = "sideTerm.autoCheckUpdates"
+    static let mcpEnabledKey = "sideTerm.mcpEnabled"
+    static let mcpPortKey = "sideTerm.mcpPort"
+    static let mcpTokenKey = "sideTerm.mcpToken"
+    static let mcpRequireApprovalKey = "sideTerm.mcpRequireApproval"
 
     static let minPanelWidth: CGFloat = 300
     static let maxPanelWidth: CGFloat = 900
@@ -56,6 +60,7 @@ enum SideTermDefaults {
     static let defaultFontSize: Double = 13
     static let defaultFontFamily: String = "SF Mono"
     static let defaultCustomBackgroundHex: String = "#1B1538"
+    static let defaultMCPPort: Int = 47821
 
     static let candidateFontFamilies: [String] = [
         "SF Mono",
@@ -95,7 +100,10 @@ enum SideTermDefaults {
             customBackgroundHexKey: defaultCustomBackgroundHex,
             backgroundGradientKey: BackgroundGradientID.none.rawValue,
             glassMaterialKey: GlassMaterialStyle.hudWindow.rawValue,
-            autoCheckUpdatesKey: true
+            autoCheckUpdatesKey: true,
+            mcpEnabledKey: true,
+            mcpPortKey: defaultMCPPort,
+            mcpRequireApprovalKey: true
         ])
     }
 
@@ -164,6 +172,41 @@ enum SideTermDefaults {
     static var autoCheckUpdates: Bool {
         get { UserDefaults.standard.bool(forKey: autoCheckUpdatesKey) }
         set { UserDefaults.standard.set(newValue, forKey: autoCheckUpdatesKey) }
+    }
+
+    static var mcpEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: mcpEnabledKey) }
+        set { UserDefaults.standard.set(newValue, forKey: mcpEnabledKey) }
+    }
+
+    static var mcpPort: Int {
+        get {
+            let stored = UserDefaults.standard.integer(forKey: mcpPortKey)
+            return (1024...65535).contains(stored) ? stored : defaultMCPPort
+        }
+        set {
+            let clamped = min(max(newValue, 1024), 65535)
+            UserDefaults.standard.set(clamped, forKey: mcpPortKey)
+        }
+    }
+
+    static var mcpToken: String {
+        get {
+            if let existing = UserDefaults.standard.string(forKey: mcpTokenKey), !existing.isEmpty {
+                return existing
+            }
+            let generated = MCPServer.generateToken()
+            UserDefaults.standard.set(generated, forKey: mcpTokenKey)
+            return generated
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: mcpTokenKey)
+        }
+    }
+
+    static var mcpRequireApproval: Bool {
+        get { UserDefaults.standard.bool(forKey: mcpRequireApprovalKey) }
+        set { UserDefaults.standard.set(newValue, forKey: mcpRequireApprovalKey) }
     }
 
     static var themeID: TerminalThemeID {
@@ -300,8 +343,13 @@ struct SettingsView: View {
     @AppStorage(SideTermDefaults.backgroundGradientKey) private var backgroundGradientRaw: String = BackgroundGradientID.none.rawValue
     @AppStorage(SideTermDefaults.glassMaterialKey) private var glassMaterialRaw: String = GlassMaterialStyle.hudWindow.rawValue
     @AppStorage(SideTermDefaults.autoCheckUpdatesKey) private var autoCheckUpdates: Bool = true
+    @AppStorage(SideTermDefaults.mcpEnabledKey) private var mcpEnabled: Bool = true
+    @AppStorage(SideTermDefaults.mcpPortKey) private var mcpPort: Int = SideTermDefaults.defaultMCPPort
+    @AppStorage(SideTermDefaults.mcpRequireApprovalKey) private var mcpRequireApproval: Bool = true
     @ObservedObject private var updater = AppUpdater.shared
+    @ObservedObject private var mcpServer = MCPServer.shared
     @State private var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
+    @State private var copiedFeedback: String?
 
     private let fontFamilies = SideTermDefaults.availableFontFamilies
     private let quickBackgroundSwatches: [(name: String, hex: String)] = [
@@ -601,10 +649,124 @@ struct SettingsView: View {
                     Toggle("Auto-Hide When Mouse Leaves (when unpinned)", isOn: $autoHideOnMouseLeave)
                     Toggle("Auto-Hide on Focus Loss (when unpinned)", isOn: $autoHideOnBlur)
                 }
+
+                Section("AI Integration (MCP / API)") {
+                    MCPStatusRow(server: mcpServer)
+
+                    Toggle("Enable Local MCP & HTTP API Server", isOn: $mcpEnabled)
+                    Toggle("Ask Before AI Runs Commands", isOn: $mcpRequireApproval)
+
+                    HStack {
+                        Text("Localhost Port")
+                        Spacer()
+                        TextField("Port", value: $mcpPort, format: .number.grouping(.never))
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 84)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button("Copy MCP Config (Any AI)") {
+                            copyUniversalMCPConfig()
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button("Copy HTTP / Token") {
+                            copyHTTPEndpointInfo()
+                        }
+                        .buttonStyle(.bordered)
+
+                        Spacer()
+
+                        Button("Reset Token") {
+                            SideTermDefaults.mcpToken = MCPServer.generateToken()
+                            showCopiedFeedback("Token regenerated")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+
+                    if let feedback = copiedFeedback {
+                        Text(feedback)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.green)
+                    }
+                }
             }
             .formStyle(.grouped)
         }
-        .frame(width: 520, height: 700)
+        .frame(width: 520, height: 740)
+    }
+
+    private func copyUniversalMCPConfig() {
+        let executablePath = Bundle.main.executablePath ?? "/Applications/SideTerm.app/Contents/MacOS/SideTerm"
+        let json = """
+        {
+          "mcpServers": {
+            "sideterm": {
+              "command": "\(executablePath)",
+              "args": ["--mcp"]
+            }
+          }
+        }
+        """
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(json, forType: .string)
+        showCopiedFeedback("Copied universal MCP JSON config to clipboard!")
+    }
+
+    private func copyHTTPEndpointInfo() {
+        let port = SideTermDefaults.mcpPort
+        let token = SideTermDefaults.mcpToken
+        let info = """
+        MCP Endpoint: http://127.0.0.1:\(port)/mcp
+        REST Health:  http://127.0.0.1:\(port)/health
+        Header:       Authorization: Bearer \(token)
+        """
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(info, forType: .string)
+        showCopiedFeedback("Copied HTTP endpoint & Bearer token to clipboard!")
+    }
+
+    private func showCopiedFeedback(_ message: String) {
+        copiedFeedback = message
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if copiedFeedback == message {
+                copiedFeedback = nil
+            }
+        }
+    }
+}
+
+private struct MCPStatusRow: View {
+    @ObservedObject var server: MCPServer
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch server.status {
+            case .listening(let port):
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 8, height: 8)
+                Text("Listening on 127.0.0.1:\(String(port))")
+                    .font(.system(size: 12.5))
+            case .stopped:
+                Circle()
+                    .fill(Color.secondary.opacity(0.5))
+                    .frame(width: 8, height: 8)
+                Text("Server stopped")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            case .failed(let message):
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                Text(message)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+            }
+            Spacer()
+        }
     }
 }
 

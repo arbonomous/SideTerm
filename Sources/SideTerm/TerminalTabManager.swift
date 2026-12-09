@@ -334,13 +334,22 @@ final class TerminalTabManager: NSObject {
         }
     }
 
-    /// Creates a new tab starting cleanly in the user's home directory (`~`).
-    func newTab() {
+    /// Creates a new tab starting cleanly in `directory` (defaults to the user's home directory `~`).
+    @discardableResult
+    func newTab(inDirectory directory: String? = nil) -> TerminalPane {
         let homeDirectory = FileManager.default.homeDirectoryForCurrentUser.path
+        let startDir: String
+        if let directory, !directory.isEmpty {
+            let expanded = NSString(string: directory).expandingTildeInPath
+            startDir = FileManager.default.fileExists(atPath: expanded) ? expanded : homeDirectory
+        } else {
+            startDir = homeDirectory
+        }
+
         let shellPath = resolvedShellPath()
         let shellName = URL(fileURLWithPath: shellPath).lastPathComponent
 
-        let pane = createPane(shellPath: shellPath, workingDirectory: homeDirectory)
+        let pane = createPane(shellPath: shellPath, workingDirectory: startDir)
         let tab = TerminalTab(title: shellName, initialPane: pane)
         tabs.append(tab)
 
@@ -353,8 +362,9 @@ final class TerminalTabManager: NSObject {
         ])
 
         terminalHostView.layoutSubtreeIfNeeded()
-        startShellProcess(in: pane, shellPath: shellPath, workingDirectory: homeDirectory)
+        startShellProcess(in: pane, shellPath: shellPath, workingDirectory: startDir)
         selectTab(id: tab.id)
+        return pane
     }
 
     /// Splits the currently focused pane horizontally (`isVertical == true`, side-by-side)
@@ -470,6 +480,114 @@ final class TerminalTabManager: NSObject {
         let menuItem = NSMenuItem()
         menuItem.tag = Int(action.rawValue)
         terminal.performFindPanelAction(menuItem)
+    }
+
+    // MARK: - MCP / API Control Helpers
+
+    func listPaneSnapshots() -> [PaneSnapshot] {
+        var result: [PaneSnapshot] = []
+        for (index, tab) in tabs.enumerated() {
+            let isActive = (tab.id == activeTabID)
+            for pane in tab.allPanes {
+                result.append(snapshot(for: pane, in: tab, tabIndex: index, isActiveTab: isActive))
+            }
+        }
+        return result
+    }
+
+    func readOutput(paneID: UUID?, maxLines: Int) -> String? {
+        guard let pane = resolvePane(paneID: paneID) else { return nil }
+        let data = pane.terminalView.getBufferAsData(kind: .active, encoding: .utf8)
+        guard let rawText = String(data: data, encoding: .utf8) else { return "" }
+
+        var lines = rawText.components(separatedBy: .newlines)
+        while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
+            lines.removeLast()
+        }
+        let clampedCount = min(max(maxLines, 1), 2000)
+        return lines.suffix(clampedCount).joined(separator: "\n")
+    }
+
+    func runCommand(_ command: String, paneID: UUID?, newTab shouldOpenNewTab: Bool) -> PaneSnapshot? {
+        let targetPane: TerminalPane?
+        if shouldOpenNewTab {
+            targetPane = newTab(inDirectory: nil)
+        } else {
+            ensureInitialTab()
+            targetPane = resolvePane(paneID: paneID)
+        }
+
+        guard let pane = targetPane else { return nil }
+        pane.terminalView.send(txt: command + "\n")
+        return snapshotForPane(pane)
+    }
+
+    func sendInput(_ text: String, paneID: UUID?) -> Bool {
+        ensureInitialTab()
+        guard let pane = resolvePane(paneID: paneID) else { return false }
+        pane.terminalView.send(txt: text)
+        return true
+    }
+
+    func newTabSnapshot(inDirectory directory: String?) -> PaneSnapshot? {
+        let pane = newTab(inDirectory: directory)
+        return snapshotForPane(pane)
+    }
+
+    func splitActivePaneSnapshot(isVertical: Bool) -> PaneSnapshot? {
+        splitActivePane(isVertical: isVertical)
+        guard let pane = activePane else { return nil }
+        return snapshotForPane(pane)
+    }
+
+    func closePaneByID(_ paneID: UUID?) -> Bool {
+        guard let paneID else {
+            guard activeTab != nil else { return false }
+            closeActiveTabOrPane()
+            return true
+        }
+        guard let tab = tabs.first(where: { $0.allPanes.contains(where: { $0.id == paneID }) }) else {
+            return false
+        }
+        if tab.allPanes.count > 1 {
+            closePane(id: paneID, in: tab)
+        } else {
+            closeTab(id: tab.id)
+        }
+        return true
+    }
+
+    private func resolvePane(paneID: UUID?) -> TerminalPane? {
+        if let paneID {
+            for tab in tabs {
+                if let match = tab.allPanes.first(where: { $0.id == paneID }) {
+                    return match
+                }
+            }
+            return nil
+        }
+        return activePane
+    }
+
+    private func snapshotForPane(_ pane: TerminalPane) -> PaneSnapshot? {
+        for (index, tab) in tabs.enumerated() {
+            if tab.allPanes.contains(where: { $0.id == pane.id }) {
+                return snapshot(for: pane, in: tab, tabIndex: index, isActiveTab: tab.id == activeTabID)
+            }
+        }
+        return nil
+    }
+
+    private func snapshot(for pane: TerminalPane, in tab: TerminalTab, tabIndex: Int, isActiveTab: Bool) -> PaneSnapshot {
+        PaneSnapshot(
+            tabId: tab.id.uuidString,
+            paneId: pane.id.uuidString,
+            tabIndex: tabIndex + 1,
+            title: tab.title,
+            workingDirectory: pane.currentDirectory ?? FileManager.default.homeDirectoryForCurrentUser.path,
+            isActiveTab: isActiveTab,
+            isFocusedPane: isActiveTab && (tab.focusedPaneID == pane.id)
+        )
     }
 
     func terminateAll() {

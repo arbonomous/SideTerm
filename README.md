@@ -25,6 +25,7 @@
 - **In-Terminal Search (`⌘F`)**: Native floating find bar with scrollback search, match highlighting, and match counts (`⌘G` / `⇧⌘G`).
 - **Finder Drag-and-Drop & Clickable URLs**: Drag files or folders from Finder directly into SideTerm to insert shell-escaped paths, and `⌘+Click` URLs to open them.
 - **Live Edge-Drag Resizing**: Drag the 4px inner edge (`300px–900px`) with smooth real-time `SIGWINCH` terminal reflow and persistent width.
+- **Universal AI Integration (MCP + HTTP API)**: Built-in localhost MCP server (`http://127.0.0.1:47821/mcp`), zero-dependency stdio MCP bridge (`SideTerm --mcp`), and REST API so **any** AI client (Claude Desktop, Claude Code, Cursor, Windsurf, Zed, Codex, Antigravity, or custom scripts) can read live terminal output, run commands visibly, manage tabs/splits, and toggle the drawer — with Bearer token auth and optional per-command approval.
 - **One-Click In-App Updates**: Checks GitHub (`main`) automatically or on demand and rebuilds, swaps, and relaunches `SideTerm.app` directly from Settings (`⌘,`), the menu bar, header badge, or Command Palette (`⌘K`).
 - **Native macOS Integration**: Custom app icon in both the Dock and top menu bar, configurable global hotkey via [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts), native **Start SideTerm at Login** (`SMAppService`), and no App Sandbox so Homebrew, SSH, and CLI tools work out of the box.
 
@@ -55,6 +56,25 @@ This compiles the release `.app` bundle with multi-resolution `AppIcon.icns`, in
 swift build
 ./build.sh --run
 ```
+
+---
+
+## Connecting Any AI (MCP / HTTP API)
+
+Open **Settings (`⌘,`) → AI Integration (MCP / API)** and click **Copy MCP Config (Any AI)**, then paste into your AI client's MCP configuration (Claude Desktop, Claude Code, Cursor, Windsurf, Zed, Codex, etc.):
+
+```json
+{
+  "mcpServers": {
+    "sideterm": {
+      "command": "/Applications/SideTerm.app/Contents/MacOS/SideTerm",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+You can also connect directly over **Streamable HTTP MCP** (`POST http://127.0.0.1:47821/mcp`) or plain **REST JSON** (`/health`, `/api/tabs`, `/api/output`, `/api/command`, `/api/keys`, `/api/panel`) using the `Authorization: Bearer <token>` header copied from Settings.
 
 ---
 
@@ -90,6 +110,7 @@ SideTerm/
 └── Sources/SideTerm/
     ├── AppDelegate.swift              # Menu bar, Dock icon, global hotkey, shortcuts, lifecycle
     ├── AppUpdater.swift               # In-app GitHub update check, background build, atomic relaunch
+    ├── MCPServer.swift                # Universal localhost MCP (HTTP + --mcp stdio) & REST API server
     ├── SidePanel.swift                # Floating frosted NSPanel, gradients, CoreAnimation slides
     ├── TerminalTabManager.swift       # Multi-tab & split-pane tree, drag-and-drop, resize handle
     ├── EdgeHoverMonitor.swift         # 2px/250ms edge-hover peek, mouse-leave & blur auto-hide
