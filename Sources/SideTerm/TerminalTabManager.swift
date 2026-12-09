@@ -318,13 +318,13 @@ final class TerminalTabManager: NSObject {
         }
     }
 
-    /// Creates a new tab inheriting the active pane's current working directory if available.
+    /// Creates a new tab starting cleanly in the user's home directory (`~`).
     func newTab() {
-        let inheritedDir = activePane?.currentDirectory ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let homeDirectory = FileManager.default.homeDirectoryForCurrentUser.path
         let shellPath = resolvedShellPath()
         let shellName = URL(fileURLWithPath: shellPath).lastPathComponent
 
-        let pane = createPane(shellPath: shellPath, workingDirectory: inheritedDir)
+        let pane = createPane(shellPath: shellPath, workingDirectory: homeDirectory)
         let tab = TerminalTab(title: shellName, initialPane: pane)
         tabs.append(tab)
 
@@ -337,21 +337,21 @@ final class TerminalTabManager: NSObject {
         ])
 
         terminalHostView.layoutSubtreeIfNeeded()
-        startShellProcess(in: pane, shellPath: shellPath, workingDirectory: inheritedDir)
+        startShellProcess(in: pane, shellPath: shellPath, workingDirectory: homeDirectory)
         selectTab(id: tab.id)
     }
 
     /// Splits the currently focused pane horizontally (`isVertical == true`, side-by-side)
-    /// or vertically (`isVertical == false`, top/bottom), inheriting its working directory.
+    /// or vertically (`isVertical == false`, top/bottom), starting cleanly in the user's home directory (`~`).
     func splitActivePane(isVertical: Bool) {
         guard let tab = activeTab, let currentPane = tab.focusedPane else {
             newTab()
             return
         }
 
-        let inheritedDir = currentPane.currentDirectory ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let homeDirectory = FileManager.default.homeDirectoryForCurrentUser.path
         let shellPath = resolvedShellPath()
-        let newPane = createPane(shellPath: shellPath, workingDirectory: inheritedDir)
+        let newPane = createPane(shellPath: shellPath, workingDirectory: homeDirectory)
         let newLeaf = SplitNode(pane: newPane)
 
         let splitView = NSSplitView()
@@ -363,7 +363,7 @@ final class TerminalTabManager: NSObject {
             tab.mountRootNode()
             tab.focusedPaneID = newPane.id
             terminalHostView.layoutSubtreeIfNeeded()
-            startShellProcess(in: newPane, shellPath: shellPath, workingDirectory: inheritedDir)
+            startShellProcess(in: newPane, shellPath: shellPath, workingDirectory: homeDirectory)
             updatePaneFocusBorders(in: tab)
             focusActiveTerminal(in: containerView.window)
         }
@@ -494,14 +494,16 @@ final class TerminalTabManager: NSObject {
     }
 
     private func startShellProcess(in pane: TerminalPane, shellPath: String, workingDirectory: String) {
-        let environment = buildShellEnvironment()
         let dir = FileManager.default.fileExists(atPath: workingDirectory)
             ? workingDirectory
             : FileManager.default.homeDirectoryForCurrentUser.path
+        let environment = buildShellEnvironment(workingDirectory: dir)
+        let shellName = URL(fileURLWithPath: shellPath).lastPathComponent
         pane.terminalView.startProcess(
             executable: shellPath,
             args: ["-l"],
             environment: environment,
+            execName: "-\(shellName)",
             currentDirectory: dir
         )
     }
@@ -847,10 +849,29 @@ final class TerminalTabManager: NSObject {
         return "/bin/zsh"
     }
 
-    private func buildShellEnvironment() -> [String] {
+    private func buildShellEnvironment(workingDirectory: String) -> [String] {
         var env = ProcessInfo.processInfo.environment
+        let homeDir = FileManager.default.homeDirectoryForCurrentUser.path
+
+        env["HOME"] = homeDir
+        env["PWD"] = workingDirectory
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
+        env["TERM_PROGRAM"] = "SideTerm"
+        env["SHELL_SESSIONS_DISABLE"] = "1"
+
+        for key in [
+            "TERM_PROGRAM_VERSION",
+            "TERM_SESSION_ID",
+            "SHELL_SESSION_DID_INIT",
+            "SHELL_SESSION_DID_HISTORY_CHECK",
+            "ITERM_SESSION_ID",
+            "OLDPWD",
+            "SHLVL"
+        ] {
+            env.removeValue(forKey: key)
+        }
+
         if env["LANG"] == nil {
             env["LANG"] = "en_US.UTF-8"
         }

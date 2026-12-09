@@ -723,10 +723,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func handleNewTab() {
+        let hadTabs = tabManager.activeTab != nil
         if !sidePanel.isShown {
             showPanel(on: nil)
         }
-        tabManager.newTab()
+        if hadTabs {
+            tabManager.newTab()
+        }
     }
 
     @objc private func handleCloseTab() {

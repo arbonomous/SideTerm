@@ -15,7 +15,7 @@
 - **Smooth Edge-Docked Drawer**: Floating, borderless `NSPanel` with `12px` rounded corners, `8px` floating outer margin, and CoreAnimation slide-in (`0.18s` ease-out) / slide-out (`0.10s–0.15s` ease-in) transitions that snap strictly to `visibleFrame` (never overlapping the menu bar or Dock) on whichever display holds your cursor.
 - **Hover-to-Peek & Instant Mouse-Leave Auto-Hide**: Rest your cursor against the docked screen edge for `250ms` to slide SideTerm open, and move your cursor off the panel to slide it away automatically when unpinned (with an `80ms` anti-flicker grace buffer).
 - **1-Click Pinning & Clean Focus Return**: Pin the panel from the header bar or menu bar to keep it open across focus changes; when hidden, focus returns cleanly to your previously active macOS app.
-- **Multi-Tab & Split-Pane Shells**: Full login shell (`$SHELL -l`, default `/bin/zsh`) via [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) with GPU-accelerated rendering, multi-tab pills, recursive side-by-side (`⌘D`) and top/bottom (`⇧⌘D`) split panes, and automatic working directory (`OSC 7`) inheritance for new tabs and splits.
+- **Multi-Tab & Split-Pane Shells**: Full login shell (`$SHELL -l`, default `/bin/zsh`) via [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) with GPU-accelerated rendering, multi-tab pills, recursive side-by-side (`⌘D`) and top/bottom (`⇧⌘D`) split panes, and fresh login shells starting cleanly in `~`.
 - **11 Curated Color Themes + Custom Colors & Gradients**:
   - **Vibrant**: *Synthwave '84*, *Cyber Mint*, *Sunset Ember*, *Bioluminescent*, *Sakura Neon*, *Acid Lime*
   - **Classic**: *Ghostty Dark*, *Tokyo Night*, *Catppuccin*, *Dracula*, *Nord*
@@ -63,7 +63,7 @@ swift build
 | --- | --- |
 | `⌘⇧\` | Toggle SideTerm globally (customizable in Settings) |
 | `⌘K` | Open Command Palette & Quick Snippets |
-| `⌘T` | New Tab (inherits current working directory) |
+| `⌘T` | New Tab (starts in `~`) |
 | `⌘W` | Close active Split Pane (or Tab if single pane) |
 | `⌘1` – `⌘9` | Switch to Tab 1–9 |
 | `⌘D` | Split Pane Side-by-Side |
